@@ -1,0 +1,36 @@
+# Direct imports for the tested V2ProPlus Chinese inference path, not WebUI/training.
+-c reference-versions.txt
+torch
+torchaudio
+numpy
+scipy
+librosa
+soundfile
+ffmpeg-python
+transformers
+pytorch-lightning
+torchmetrics
+peft
+x-transformers
+einops
+einx
+packaging
+psutil
+rich
+loguru
+PyYAML
+chardet
+cn2an
+pypinyin
+jieba
+jieba_fast
+split-lang
+fast-langdetect
+fasttext-predict
+OpenCC
+
+# Pinned upstream imports plotting in AR lr_schedulers at module import time.
+matplotlib
+
+# Upstream reference resampling lazily imports this outside librosa defaults.
+resampy

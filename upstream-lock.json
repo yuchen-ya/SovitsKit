@@ -1,0 +1,28 @@
+{
+  "verifiedAt": "2026-11-14",
+  "cortico": {
+    "repository": "https://github.com/wocwang/cortico-world-gpt-sovits-for-coopanion",
+    "commit": "dabb26938865e80dbd9b7a85742fe113a062c36c",
+    "license": "MIT",
+    "use": "distribution-design-reference"
+  },
+  "python": {
+    "repository": "https://github.com/RVC-Boss/GPT-SoVITS",
+    "commit": "e91506f1fba265e1841617c3042a1573206a7351",
+    "license": "MIT",
+    "use": "external-runtime"
+  },
+  "cpp": {
+    "repository": "https://github.com/GPT-SoVITS-Devel/GPT-SoVITS-cpp",
+    "commit": "384a2f995c48ef1903373ac8814569a8925779ba",
+    "cmakeSubmodule": "14636e21aa6d39f4af45f22afafd827e6b78f6ea",
+    "license": "Apache-2.0",
+    "use": "future-native-runtime-not-integrated"
+  },
+  "minimal": {
+    "repository": "https://github.com/GPT-SoVITS-Devel/GPT-SoVITS_minimal_inference",
+    "commit": "6916eb2e9c227aeb28468ce6fa86ad5b17ead532",
+    "license": "Apache-2.0",
+    "use": "vendored-transformer-and-split-export-reference"
+  }
+}

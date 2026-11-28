@@ -1,0 +1,38 @@
+{
+  "retrieved_on": "2026-11-17",
+  "method": "HTTPS with platform certificate validation; no agreement acceptance or authenticated download flow",
+  "files": [
+    {
+      "file": "cuda-12.8.1-EULA.txt",
+      "url": "https://docs.nvidia.com/cuda/archive/12.8.1/eula/index.html",
+      "transform": "Main document text extracted from HTML; complete SDK license, CUDA supplement and attachments"
+    },
+    {
+      "file": "cuda-12.8.1-redist-manifest.json",
+      "url": "https://developer.download.nvidia.com/compute/cuda/redist/redistrib_12.8.1.json",
+      "transform": "Unmodified HTTP response"
+    },
+    {
+      "file": "cudnn-9.10.2-EULA.txt",
+      "url": "https://docs.nvidia.com/deeplearning/cudnn/backend/v9.10.2/reference/eula.html",
+      "transform": "Article text extracted from HTML; includes cuDNN supplement"
+    },
+    {
+      "file": "cudnn-9.10.2-Acknowledgements.txt",
+      "url": "https://docs.nvidia.com/deeplearning/cudnn/backend/v9.10.2/reference/acknowledgements.html",
+      "transform": "Article text extracted from HTML"
+    },
+    {
+      "file": "cudnn-9.10.2-redist-manifest.json",
+      "url": "https://developer.download.nvidia.com/compute/cudnn/redist/redistrib_9.10.2.json",
+      "transform": "Parsed and pretty-printed JSON"
+    },
+    {
+      "file": "cudnn-9.10.2.21-LICENSE.txt",
+      "url": "https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.10.2.21_cuda12-archive.zip",
+      "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/LICENSE",
+      "transform": "Unmodified member bytes; fetched ZIP directory tail and member via HTTP Range, decompressed Deflate; member CRC32 c21484c1 matches ZIP header; full upstream ZIP was not downloaded or SHA256-verified",
+      "expected_archive_sha256_from_manifest": "c1a4567d822ebda7373fa1f19255dff4942302de741f830160b6c7d1fb31af23"
+    }
+  ]
+}

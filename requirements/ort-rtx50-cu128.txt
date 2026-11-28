@@ -1,0 +1,4 @@
+# Optional overlay for an existing cu128 runtime (Windows x64, CPython 3.11).
+# The same version number on PyPI is a CUDA 13 build with a different digest.
+--index-url https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/
+onnxruntime-gpu==1.29.0 --hash=sha256:00592622fa1a82f770c4f89b5d1318fc65ecb022b4c79728e7723f0701f6f3af

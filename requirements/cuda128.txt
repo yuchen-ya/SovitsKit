@@ -1,0 +1,5 @@
+# Install Torch wheels from the official cu128 index FIRST; see developer-setup.md.
+-r runtime-zh.txt
+torch==2.9.1+cu128
+torchaudio==2.9.1+cu128
+onnxruntime-gpu==1.23.2

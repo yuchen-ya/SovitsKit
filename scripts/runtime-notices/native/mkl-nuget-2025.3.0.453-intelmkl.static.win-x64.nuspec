@@ -1,0 +1,25 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>intelmkl.static.win-x64</id>
+    <version>2025.3.0.453</version>
+    <authors>Intel Corporation</authors>
+    <owners>Intel Corporation</owners>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <license type="file">license.txt</license>
+    <licenseUrl>https://aka.ms/deprecateLicenseUrl</licenseUrl>
+    <icon>logo.png</icon>
+    <projectUrl>https://www.intel.com/content/www/us/en/developer/tools/oneapi/onemkl.html</projectUrl>
+    <iconUrl>https://software.intel.com/sites/products/vtune/brand-intel/boxed-logo-white-classicblue-128x128.png</iconUrl>
+    <description>The package includes static win-x64 libraries
+
+Intel® oneAPI Math Kernel Library (Intel® oneMKL) is a computing math library of highly optimized, extensively threaded routines for applications that require maximum performance. This package provides C and Data Parallel C++ (DPC++) programming language interfaces. Intel MKL C language interfaces can be called from applications written in either C or C++, as well as in any other language that can reference a C interface. Use it to optimize code for current and future generations of Intel® CPUs and GPUs.</description>
+    <releaseNotes>https://www.intel.com/content/www/us/en/developer/articles/release-notes/onemkl-release-notes.html</releaseNotes>
+    <copyright>Copyright Intel Corporation.</copyright>
+    <tags>oneAPI Intel mkl blas lapack pardiso sparse fft vm vs spblas scalapack HPC performance DPCPP</tags>
+    <dependencies>
+      <dependency id="intelopenmp.devel.win" version="[2025.3.0, 2026.0.0)" />
+      <dependency id="inteltbb.devel.win" version="[2022.3.0, 2023.0.0)" />
+    </dependencies>
+  </metadata>
+</package>

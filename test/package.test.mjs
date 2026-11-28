@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+test('npm dry-run allowlist excludes private assets, internal reports and machine paths',()=>{
+  const npm=process.env.npm_execpath ?? resolve(dirname(process.execPath),'node_modules/npm/bin/npm-cli.js');
+  const pack=JSON.parse(execFileSync(process.execPath,[npm,'pack','--dry-run','--json','--ignore-scripts','--cache',resolve('.sovitskit/cache/npm-audit')],{encoding:'utf8',windowsHide:true}))[0];
+  const paths=pack.files.map(f=>f.path);
+  for(const p of ['docs/releases/0.2.0.md','patches/gpt-sovits-e91506f1.patch','scripts/apply-upstream-patch.py','portable/kit.mjs','portable/start.cmd','portable/stop.cmd','dist/cli.js','dist/index.js','python/worker.py','python/trt_speaker.py','python/prepare_trt_speaker.py','LICENSE','licenses/GPT-SoVITS-cpp-Apache-2.0.txt']) assert.ok(paths.includes(p),p);
+  for(const p of paths) {
+    assert.match(p,/^(?:dist\/[^/]+\.(?:js|d\.ts)|python\/[^/]+\.py|patches\/gpt-sovits-e91506f1\.patch|portable\/[^/]+\.(?:mjs|cmd)|licenses\/[^/]+\.txt|requirements\/(?:[^/]+\.txt|README\.md|(?:cpu|gpu)-inputs\.sources\.json)|scripts\/(?:prepare-runtime\.ps1|apply-upstream-patch\.py|(?:stage|verify)-runtime\.mjs|fetch-inputs\.mjs)|docs\/(?:benchmark|interfaces|engine-compatibility|portable-runtime|reference-features|developer-setup|models|releases\/0\.[12]\.0)\.md|README\.md|LICENSE|THIRD_PARTY_NOTICES\.md|package\.json)$/);
+    const content=readFileSync(p,'utf8');
+    assert.doesNotMatch(content,/\b[A-Z]:[\\/]|\\Users\\|miniconda3/i,p);
+  }
+});

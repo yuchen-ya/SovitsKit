@@ -1,0 +1,12 @@
+ERes2NetV2 upstream implementation notice:
+
+Copyright 3D-Speaker (https://github.com/alibaba-damo-academy/3D-Speaker).
+All Rights Reserved.
+Licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0).
+
+Current project: https://github.com/modelscope/3D-Speaker
+The unmodified upstream implementation is used from the separately prepared
+GPT-SoVITS runtime. SovitsKit exports its forward3 function; the implementation
+and checkpoints are not included in the npm payload. The full Apache-2.0 text
+is retained in GPT-SoVITS-cpp-Apache-2.0.txt in this licenses directory.

@@ -1,0 +1,283 @@
+{
+  "meta": {
+    "packageName": "sovitskit",
+    "version": "0.2.0",
+    "hardwareGpu": "NVIDIA GeForce RTX 5080 (16 GB) · AMD Ryzen 7 9700X (4 threads)",
+    "hardwareCpu": "AMD Ryzen 7 9700X · Pure CPU (4 threads · 0 VRAM)",
+    "model": "GPT-SoVITS V2ProPlus（同模型权重 · 同参考音频 · 零声学量化）",
+    "upstreamCommit": "e91506f1fba265e1841617c3042a1573206a7351",
+    "targetText": "早上好，今天也要打起精神，一起把接下来的事情做好吧。",
+    "multiSentenceText": "早上好，今天也要打起精神。接下来我们把模型显存压缩到位。最后再确认一下音频完全无损吧！",
+    "params": "zh · streaming=true · seed=9001 · topK=5 · topP=0.8 · temperature=0.7",
+    "recordedDate": "2026-11-28"
+  },
+  "profiles": [
+    {
+      "id": "official_cuda",
+      "name": "官方 GPT-SoVITS 源码 (CUDA)",
+      "shortName": "官方原版 (CUDA)",
+      "badge": "官方基线",
+      "badgeType": "baseline",
+      "color": "#ef4444",
+      "summary": "上游 e91506f 原版 PyTorch CUDA FP16 + ORT CUDA G2PW，无 TensorRT 与显存生命周期瘦身。",
+      "configTags": ["PyTorch FP16", "G2PW CUDA FP32", "BERT 24L CUDA", "无 TRT / 无 Graph", "全权重常驻"],
+      "startupMs": 13746,
+      "firstReqMs": 39413,
+      "graphSetupMs": 0,
+      "firstPcmP50": 166.3,
+      "firstPcmP95": 192.41,
+      "firstPcmMin": 157.73,
+      "firstPcmMax": 205.0,
+      "totalP50": 671.3,
+      "totalP95": 738.66,
+      "audioSeconds": 4.88,
+      "rtfP50": 0.1376,
+      "realtimeFactor": 7.27,
+      "cancelAckMs": 5.9,
+      "vramLoadedDeltaMiB": 2850,
+      "vramWarmDeltaMiB": 3315,
+      "vramPeakDeltaMiB": 3315,
+      "torchAllocatedMiB": 1390,
+      "torchReservedMiB": 1740,
+      "torchPeakFirstMiB": 1410.3,
+      "torchPeakWarmMiB": 1410.3,
+      "phaseBreakdown": {
+        "gptArMs": 500.4,
+        "sovitsMs": 66.5,
+        "frontendOtherMs": 104.4
+      },
+      "vramBreakdown": [
+        { "label": "G2PW (ORT CUDA FP32)", "mib": 1178, "color": "#f97316" },
+        { "label": "BERT (24层+LMHead)", "mib": 621, "color": "#a855f7" },
+        { "label": "GPT+SoVITS+HuBERT+SV", "mib": 595, "color": "#3b82f6" },
+        { "label": "PyTorch 分配器碎片", "mib": 350, "color": "#eab308" },
+        { "label": "CUDA / cuDNN 运行时底噪", "mib": 571, "color": "#64748b" }
+      ],
+      "audio": {
+        "key": "official_cuda",
+        "rms": 0.13581,
+        "peak": 0.876,
+        "clipped": 0,
+        "logMelCosVsBase": 1.0,
+        "avgSpecCosVsBase": 1.0,
+        "shaMatch": "官方基准波形"
+      },
+      "samplesFirstPcm": [162.1, 165.4, 166.3, 171.1, 164.8, 168.9, 169.5, 163.2, 174.6, 167.0, 165.8, 166.9, 172.3, 164.1, 168.0, 170.4, 189.2, 192.4, 166.1, 165.0]
+    },
+    {
+      "id": "sovitskit_tier_a",
+      "name": "SovitsKit 默认 · 档位 A（极速无损）",
+      "shortName": "档位 A · 默认推荐",
+      "badge": "默认推荐",
+      "badgeType": "recommended",
+      "color": "#10b981",
+      "summary": "单 GPT FP16 双 Profile TRT + 融合 SoVITS(160帧) + G2PW CPU FP32 + BERT 22层 GPU FP16 + 延迟上卡消碎片。",
+      "configTags": ["单 GPT FP16 TRT", "融合 SoVITS TRT", "G2PW CPU FP32", "BERT 22L GPU FP16", "零声学量化"],
+      "startupMs": 7794,
+      "firstReqMs": 17551,
+      "graphSetupMs": 29.0,
+      "firstPcmP50": 68.1,
+      "firstPcmP95": 74.82,
+      "firstPcmMin": 63.0,
+      "firstPcmMax": 78.77,
+      "totalP50": 207.92,
+      "totalP95": 223.07,
+      "audioSeconds": 4.96,
+      "rtfP50": 0.0419,
+      "realtimeFactor": 23.86,
+      "cancelAckMs": 1.1,
+      "vramLoadedDeltaMiB": 1303,
+      "vramWarmDeltaMiB": 1414,
+      "vramPeakDeltaMiB": 2009,
+      "torchAllocatedMiB": 685.8,
+      "torchReservedMiB": 744.0,
+      "torchPeakFirstMiB": 1020.1,
+      "torchPeakWarmMiB": 694.8,
+      "phaseBreakdown": {
+        "gptArMs": 146.9,
+        "sovitsMs": 21.6,
+        "frontendOtherMs": 39.4
+      },
+      "vramBreakdown": [
+        { "label": "G2PW (已迁至 CPU)", "mib": 0, "color": "#f97316" },
+        { "label": "BERT (剪枝 22层 FP16)", "mib": 571, "color": "#a855f7" },
+        { "label": "单 GPT+SoVITS TRT+KV+Scratch", "mib": 405, "color": "#3b82f6" },
+        { "label": "PyTorch 分配器碎片", "mib": 58, "color": "#eab308" },
+        { "label": "CUDA / TRT 运行时底噪", "mib": 380, "color": "#64748b" }
+      ],
+      "audio": {
+        "key": "tier_a",
+        "rms": 0.13577,
+        "peak": 0.8564,
+        "clipped": 0,
+        "logMelCosVsBase": 0.99908,
+        "avgSpecCosVsBase": 0.99351,
+        "shaMatch": "32/32 逐位一致 (dd7b568c)"
+      },
+      "multiSentence": {
+        "audioSeconds": 8.62,
+        "firstPcmMs": 79.5,
+        "totalMs": 344.0,
+        "rtf": 0.0399
+      },
+      "samplesFirstPcm": [71.23, 70.78, 72.05, 66.54, 73.72, 78.77, 73.25, 71.28, 66.31, 68.46, 67.31, 64.74, 74.61, 67.74, 67.15, 70.25, 63.00, 66.05, 65.17, 64.74]
+    },
+    {
+      "id": "sovitskit_tier_b",
+      "name": "SovitsKit 共卡版 · 档位 B（极致省显存无损）",
+      "shortName": "档位 B · 极致省显存",
+      "badge": "显存最低 -77%",
+      "badgeType": "memory",
+      "color": "#06b6d4",
+      "summary": "在档位 A 基础上将 22 层 BERT 迁至 CPU BF16 + 多句后台异步预取，常驻显存压至 +751 MiB，音频与档位 A 逐位 100% 相同。",
+      "configTags": ["单 GPT FP16 TRT", "融合 SoVITS TRT", "G2PW CPU FP32", "BERT 22L CPU BF16", "多句异步预取"],
+      "startupMs": 7059,
+      "firstReqMs": 6978,
+      "graphSetupMs": 32.6,
+      "firstPcmP50": 87.66,
+      "firstPcmP95": 91.1,
+      "firstPcmMin": 83.15,
+      "firstPcmMax": 93.61,
+      "totalP50": 227.31,
+      "totalP95": 237.68,
+      "audioSeconds": 4.96,
+      "rtfP50": 0.0458,
+      "realtimeFactor": 21.82,
+      "cancelAckMs": 1.81,
+      "vramLoadedDeltaMiB": 693,
+      "vramWarmDeltaMiB": 751,
+      "vramPeakDeltaMiB": 1132,
+      "torchAllocatedMiB": 104.1,
+      "torchReservedMiB": 134.0,
+      "torchPeakFirstMiB": 447.5,
+      "torchPeakWarmMiB": 113.2,
+      "phaseBreakdown": {
+        "gptArMs": 151.3,
+        "sovitsMs": 23.6,
+        "frontendOtherMs": 52.4
+      },
+      "vramBreakdown": [
+        { "label": "G2PW (已迁至 CPU)", "mib": 0, "color": "#f97316" },
+        { "label": "BERT (已迁至 CPU BF16)", "mib": 0, "color": "#a855f7" },
+        { "label": "单 GPT+SoVITS TRT+KV+Scratch", "mib": 390, "color": "#3b82f6" },
+        { "label": "PyTorch 分配器碎片", "mib": 30, "color": "#eab308" },
+        { "label": "CUDA / TRT 运行时底噪", "mib": 331, "color": "#64748b" }
+      ],
+      "audio": {
+        "key": "tier_b",
+        "rms": 0.13577,
+        "peak": 0.8564,
+        "clipped": 0,
+        "logMelCosVsBase": 0.99908,
+        "avgSpecCosVsBase": 0.99351,
+        "shaMatch": "与档位 A 100% 逐位一致 (dd7b568c)"
+      },
+      "multiSentence": {
+        "audioSeconds": 8.62,
+        "firstPcmMs": 90.8,
+        "totalMs": 354.6,
+        "rtf": 0.0411
+      },
+      "samplesFirstPcm": [84.57, 87.99, 88.40, 87.99, 86.04, 85.25, 87.70, 93.61, 89.78, 90.67, 90.97, 87.63, 86.52, 83.15, 86.81, 88.40, 83.18, 86.58, 87.99, 87.52]
+    }
+  ],
+  "cpuProfiles": [
+    {
+      "id": "official_cpu",
+      "name": "官方 GPT-SoVITS 源码 (纯 CPU)",
+      "shortName": "官方原版 (CPU)",
+      "badge": "CPU 官方基线",
+      "color": "#ef4444",
+      "summary": "上游 e91506f 原版 PyTorch CPU，每次请求动态拼接 KV Cache、重复提取说话人特征，无懒导入。",
+      "configTags": ["PyTorch CPU FP32", "动态 torch.cat KV", "BERT 24L FP32", "每次重算 SV 特征", "0 VRAM"],
+      "startupMs": 5241.4,
+      "firstReqMs": 3005.7,
+      "firstPcmMs": 2041.3,
+      "totalMs": 4063.2,
+      "audioSeconds": 5.4,
+      "rtf": 0.7524,
+      "realtimeFactor": 1.33,
+      "cancelAckMs": 192.4,
+      "speakerEmbeddingCalls": 2,
+      "speakerEmbeddingMs": 415.5,
+      "vramMiB": 0,
+      "rssLoadedMiB": 3250,
+      "rssWarmMiB": 4450,
+      "phaseBreakdown": {
+        "gptArMs": 1970.0,
+        "sovitsMs": 1290.0,
+        "speakerMs": 415.5,
+        "frontendOtherMs": 387.7
+      },
+      "audio": {
+        "key": "official_cpu",
+        "rms": 0.1356,
+        "clipped": 0,
+        "waveCorr": 1.0,
+        "label": "官方 CPU 基准波形 (5.40s)"
+      },
+      "samplesFirstPcm": [2041.3, 1960.9, 1905.1, 1931.5]
+    },
+    {
+      "id": "sovitskit_cpu",
+      "name": "SovitsKit 优化版 (纯 CPU · npm 开箱即用)",
+      "shortName": "SovitsKit (纯 CPU)",
+      "badge": "无显卡推荐",
+      "color": "#10b981",
+      "summary": "静态预分配 KV Cache + 22 层 BERT BF16 + 说话人/ge 跨请求缓存 + 去 TorchScript 懒导入，无需独显与 TensorRT。",
+      "configTags": ["静态 KV 零拷贝", "BERT 22L CPU BF16", "SV + ge 跨请求缓存", "去 TorchScript 懒导入", "0 VRAM"],
+      "startupMs": 4742.5,
+      "firstReqMs": 3237.0,
+      "firstPcmMs": 1595.5,
+      "firstPcmFp32Ms": 1547.1,
+      "totalMs": 3186.8,
+      "totalFp32Ms": 3181.1,
+      "audioSeconds": 5.4,
+      "rtf": 0.5902,
+      "realtimeFactor": 1.69,
+      "cancelAckMs": 182.6,
+      "speakerEmbeddingCalls": 0,
+      "speakerEmbeddingMs": 0,
+      "vramMiB": 0,
+      "rssLoadedMiB": 3096,
+      "rssWarmMiB": 4281,
+      "phaseBreakdown": {
+        "gptArMs": 1791.0,
+        "sovitsMs": 1045.9,
+        "speakerMs": 0,
+        "frontendOtherMs": 349.9
+      },
+      "audio": {
+        "key": "sovitskit_cpu",
+        "rms": 0.1355,
+        "clipped": 0,
+        "waveCorr": 0.99708,
+        "waveCorrFp32": 1.0,
+        "label": "波形相关 0.9971 (BF16) · 1.0000 (FP32)"
+      },
+      "samplesFirstPcm": [1734.2, 1592.3, 1598.6, 1585.2]
+    }
+  ],
+  "cpuOptimizations": [
+    {
+      "title": "说话人特征 (ERes2Net) + ge 跨请求缓存",
+      "gain": "-415 ms / 次",
+      "detail": "官方源码在纯 CPU 下每次请求重跑 2 次说话人编码与参考声学投影；SovitsKit 自动缓存 sv_emb 与 ge，暖请求降至 0 ms。"
+    },
+    {
+      "title": "GPT AR 静态预分配 KV Cache + 批量采样",
+      "gain": "-179 ms / 句",
+      "detail": "消除每步 torch.cat 分配与内存复制，结合去 @torch.jit.script 与 4 步一检 EOS 机制，纯 CPU 自回归显著减负。"
+    },
+    {
+      "title": "SoVITS 流式文本分支缓存 + SOLA 窗函数缓存",
+      "gain": "-244 ms / 句",
+      "detail": "TextEncoder 文本分支同句跨分片复用，消除重复计算与 Hann 窗频繁重分配，波形逐位等价。"
+    },
+    {
+      "title": "BERT 22 层无损剪枝 + 懒导入重模块",
+      "gain": "-499 ms 冷启动",
+      "detail": "跳过未使用的第 23/24 层与 LM Head，并推迟 BigVGAN / peft / librosa 导入，npm 服务启动更快、常驻内存更低。"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "result": "passed",
+  "soxr": "1.0.0",
+  "libsoxr": "0.1.3-14-ga66f3ee",
+  "pyd_sha256": "91da8ffc476dd5b8533bab3c06636e368ca7fb47b7bd235243ca668ce84e8a2e",
+  "passband_1khz_max_error": 6.697919996412338e-11,
+  "stopband_12khz_at_16khz_output_db": -199.37365646007308,
+  "dc_max_error": 1.4622036914602177e-10,
+  "impulse_peak_output_sample": 1600,
+  "stream_vs_oneshot_max_error": 0.0,
+  "rate_dtype_stereo_cases": 12,
+  "reference_normalized_max_errors": {
+    "48000_16000_float32": 0.0,
+    "48000_16000_float64": 0.0,
+    "48000_16000_int16": 0.0,
+    "48000_16000_int32": 0.0,
+    "44100_24000_float32": 0.0,
+    "44100_24000_float64": 0.0,
+    "44100_24000_int16": 0.0,
+    "44100_24000_int32": 0.0,
+    "16000_48000_float32": 0.0,
+    "16000_48000_float64": 0.0,
+    "16000_48000_int16": 0.0,
+    "16000_48000_int32": 0.0
+  },
+  "upstream_test_resample": {
+    "passed": 195,
+    "pytest": "8.4.2"
+  },
+  "reference_pyd_sha256": "fe8a130d41433e7c96767bf7e20b7237a1401b0448c66ec27566abbbf38458f2"
+}

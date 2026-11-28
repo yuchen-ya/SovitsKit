@@ -1,0 +1,2222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SovitsKit vs 官方 GPT-SoVITS · GPU & 纯 CPU 全景性能对比</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-elev: #0f172a;
+      --bg-card: #111c33;
+      --bg-card-hover: #162440;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.32);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --accent: #10b981;
+      --accent-soft: rgba(16, 185, 129, 0.14);
+      --cyan: #06b6d4;
+      --purple: #8b5cf6;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --radius: 14px;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(1200px 600px at 15% -10%, rgba(16, 185, 129, 0.12), transparent 60%),
+        radial-gradient(900px 500px at 85% 0%, rgba(6, 182, 212, 0.11), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    /* Header */
+    .hero {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 20px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 20px;
+    }
+    .hero-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 8px;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .hero-pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .hero-pill-npm {
+      font-family: var(--mono);
+      background: rgba(6, 182, 212, 0.14);
+      color: #67e8f9;
+      border-color: rgba(6, 182, 212, 0.35);
+    }
+    .hero-sub {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 13.5px;
+    }
+    .hero-sub code {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #cbd5e1;
+      background: rgba(148, 163, 184, 0.12);
+      padding: 1px 6px;
+      border-radius: 5px;
+    }
+    .live-status-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #64748b;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot.ok { background: #10b981; box-shadow: 0 0 8px #10b981; }
+    .dot.busy { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+
+    /* Top-Level Environment Switcher */
+    .env-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .env-tabs {
+      display: inline-flex;
+      background: var(--bg-elev);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 4px;
+      gap: 4px;
+    }
+    .env-tab {
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 9px 18px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.18s ease;
+    }
+    .env-tab:hover { color: var(--text); }
+    .env-tab.active {
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 182, 212, 0.18));
+      color: #fff;
+      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.45) inset;
+    }
+
+    /* Profile Switcher */
+    .switcher-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .switcher-label {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .switcher-label strong { color: #fca5a5; }
+    .profile-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .profile-tab {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-muted);
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.18s ease;
+    }
+    .profile-tab:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+      background: var(--bg-card-hover);
+    }
+    .profile-tab.active {
+      color: #fff;
+      border-color: var(--tab-color, var(--accent));
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(15, 23, 42, 0.9));
+      box-shadow: 0 0 0 1px var(--tab-color, var(--accent)) inset;
+    }
+    .tab-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .tab-badge {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: rgba(255,255,255,0.08);
+      color: #cbd5e1;
+      font-weight: 500;
+    }
+
+    .view-section.hidden { display: none; }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    @media (max-width: 1050px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 600px) { .kpi-grid { grid-template-columns: 1fr; } }
+    .kpi-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+      position: relative;
+      overflow: hidden;
+    }
+    .kpi-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 3px;
+      background: var(--card-accent, var(--accent));
+      opacity: 0.9;
+    }
+    .kpi-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+    }
+    .kpi-delta {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: #34d399;
+      white-space: nowrap;
+    }
+    .kpi-main {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .kpi-value {
+      font-family: var(--mono);
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: #fff;
+    }
+    .kpi-unit {
+      font-size: 13px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .kpi-compare {
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .kpi-compare .base {
+      color: #fca5a5;
+      text-decoration: line-through;
+      opacity: 0.85;
+      font-family: var(--mono);
+    }
+
+    /* Section Grid */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .grid-2-eq {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 1020px) {
+      .grid-2, .grid-2-eq { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      box-shadow: var(--shadow);
+    }
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .panel-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .panel-sub {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin: 2px 0 0;
+    }
+    .mini-tabs {
+      display: inline-flex;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .mini-tab {
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mini-tab.active {
+      background: rgba(16, 185, 129, 0.2);
+      color: #6ee7b7;
+    }
+
+    /* Stacked Bars */
+    .vram-row { margin-bottom: 16px; }
+    .vram-row:last-child { margin-bottom: 0; }
+    .vram-row-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 6px;
+      font-size: 13px;
+    }
+    .vram-name {
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .vram-total {
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 13.5px;
+    }
+    .vram-track {
+      height: 26px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      display: flex;
+      position: relative;
+    }
+    .vram-seg {
+      height: 100%;
+      transition: width 0.45s cubic-bezier(.2,.8,.2,1);
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: rgba(255,255,255,0.92);
+      overflow: hidden;
+      white-space: nowrap;
+      border-right: 1px solid rgba(7, 11, 20, 0.45);
+    }
+    .vram-seg:hover { filter: brightness(1.18); }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .legend-item { display: flex; align-items: center; gap: 6px; }
+    .legend-swatch { width: 10px; height: 10px; border-radius: 3px; }
+
+    /* Bar Charts */
+    .bar-row { margin-bottom: 14px; }
+    .bar-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      margin-bottom: 5px;
+    }
+    .bar-track {
+      height: 22px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      position: relative;
+      overflow: visible;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 6px;
+      transition: width 0.45s cubic-bezier(.2,.8,.2,1);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding-right: 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      min-width: 4px;
+    }
+    .bar-p95-mark {
+      position: absolute;
+      top: -3px; bottom: -3px;
+      width: 2px;
+      background: #f8fafc;
+      border-radius: 2px;
+      opacity: 0.85;
+    }
+    .threshold-line {
+      position: absolute;
+      top: -6px; bottom: -6px;
+      border-left: 1.5px dashed rgba(245, 158, 11, 0.75);
+      pointer-events: none;
+    }
+
+    /* CPU Optimization Attribution Cards */
+    .opt-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .opt-item {
+      background: rgba(7, 11, 20, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .opt-item-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+    .opt-gain {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #34d399;
+      background: var(--accent-soft);
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .opt-detail {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin: 0;
+    }
+
+    /* Streaming Race Simulator */
+    .race-box {
+      background: rgba(7, 11, 20, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .race-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: #1e293b;
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+    .btn:hover:not(:disabled) { background: #334155; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, #10b981, #059669);
+      border-color: #34d399;
+      color: #032116;
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.08); background: linear-gradient(135deg, #10b981, #059669); }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+    .race-lane { margin-bottom: 14px; }
+    .race-lane:last-child { margin-bottom: 0; }
+    .race-lane-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      margin-bottom: 5px;
+    }
+    .race-track {
+      height: 28px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.95);
+      border: 1px solid var(--border);
+      position: relative;
+      overflow: hidden;
+    }
+    .race-wait {
+      position: absolute; left: 0; top: 0; bottom: 0;
+      background: repeating-linear-gradient(45deg, rgba(148,163,184,0.12), rgba(148,163,184,0.12) 6px, transparent 6px, transparent 12px);
+    }
+    .race-stream {
+      position: absolute; top: 0; bottom: 0;
+      opacity: 0.9;
+    }
+    .race-cursor {
+      position: absolute; top: 0; bottom: 0; width: 2px;
+      background: #fff;
+      box-shadow: 0 0 8px #fff;
+      left: 0;
+    }
+    .race-tag {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      padding: 0 6px;
+      text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+      white-space: nowrap;
+    }
+
+    /* Audio A/B Comparison */
+    .audio-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .audio-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 900px) {
+      .audio-grid-3, .audio-grid-2 { grid-template-columns: 1fr; }
+    }
+    .audio-card {
+      background: rgba(7, 11, 20, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .audio-card h4 {
+      margin: 0 0 6px;
+      font-size: 13.5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .audio-meta {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+    }
+    audio {
+      width: 100%;
+      height: 36px;
+      filter: invert(0.92) hue-rotate(180deg);
+      border-radius: 6px;
+    }
+    canvas.wave {
+      width: 100%;
+      height: 54px;
+      display: block;
+      margin-bottom: 8px;
+      background: rgba(15, 23, 42, 0.7);
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+
+    /* Full Comparison Table */
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+      white-space: nowrap;
+    }
+    th:first-child, td:first-child { text-align: left; }
+    th {
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 12px;
+      background: rgba(15, 23, 42, 0.65);
+    }
+    td.mono { font-family: var(--mono); }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+    .hl-good { color: #34d399; font-weight: 700; }
+    .hl-cyan { color: #22d3ee; font-weight: 700; }
+    .hl-bad { color: #fca5a5; }
+
+    /* npm Quick Start Code Panel */
+    .code-box {
+      background: #060a12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: #e2e8f0;
+      overflow-x: auto;
+      margin: 0;
+      line-height: 1.6;
+    }
+
+    /* Live Bench Panel */
+    .live-panel {
+      margin-top: 20px;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.06), var(--bg-card) 35%);
+    }
+    .live-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    select, textarea {
+      background: #0b1222;
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      padding: 8px 12px;
+      font-family: var(--sans);
+      font-size: 13.5px;
+    }
+    textarea {
+      width: 100%;
+      min-height: 66px;
+      resize: vertical;
+      margin-bottom: 12px;
+    }
+    .live-metrics {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    @media (max-width: 900px) { .live-metrics { grid-template-columns: repeat(2, 1fr); } }
+    .live-stat {
+      background: rgba(7, 11, 20, 0.6);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .live-stat .k { font-size: 11.5px; color: var(--text-muted); }
+    .live-stat .v { font-family: var(--mono); font-size: 18px; font-weight: 700; margin-top: 3px; }
+    .log-line {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 10px;
+      min-height: 20px;
+    }
+    .svg-box { width: 100%; height: auto; display: block; }
+    .notice-banner {
+      font-size: 12.5px;
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.1);
+      border: 1px solid rgba(245, 158, 11, 0.3);
+      border-radius: 9px;
+      padding: 8px 12px;
+      margin-bottom: 12px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Hero -->
+    <header class="hero">
+      <div>
+        <h1 class="hero-title">
+          SovitsKit vs 官方 GPT-SoVITS
+          <span class="hero-pill">同模型 · 零声学量化 · 实测对比</span>
+          <span class="hero-pill hero-pill-npm">npm install sovitskit</span>
+        </h1>
+        <p class="hero-sub">
+          环境：<code id="meta-hw">NVIDIA GeForce RTX 5080 (16 GB) · AMD Ryzen 7 9700X (4 threads)</code> &nbsp;|&nbsp;
+          模型：<code id="meta-model">GPT-SoVITS V2ProPlus（同模型权重 · 同参考音频 · 零声学量化）</code> &nbsp;|&nbsp;
+          参数：<code id="meta-params">streaming=true · seed=9001</code>
+        </p>
+      </div>
+      <div class="live-status-bar" id="gpu-status-bar">
+        <span class="dot" id="gpu-dot"></span>
+        <span id="gpu-status-text">静态实测快照模式（运行 node demo/server.mjs 启用实机监控与试听）</span>
+      </div>
+    </header>
+
+    <!-- Top-Level Environment Switcher: GPU vs Pure CPU -->
+    <section class="env-bar">
+      <div class="env-tabs" id="env-tabs">
+        <button class="env-tab active" data-env="gpu">⚡ GPU 加速对比 (CUDA / TensorRT)</button>
+        <button class="env-tab" data-env="cpu">💻 纯 CPU 对比 (无显卡 · 0 VRAM)</button>
+      </div>
+      <div style="font-size:12.5px;color:var(--text-muted);" id="env-hint">
+        对比基准：上游官方 GPT-SoVITS 源码 (<code>e91506f</code>)，同权重同种子实测
+      </div>
+    </section>
+
+    <!-- ===================== GPU VIEW ===================== -->
+    <div id="view-gpu" class="view-section">
+      <!-- Switcher -->
+      <section class="switcher-row">
+        <div class="switcher-label">
+          固定左侧基准：<strong>官方 GPT-SoVITS 源码 (PyTorch CUDA)</strong> &nbsp;→&nbsp; 选择右侧 SovitsKit 档位：
+        </div>
+        <div class="profile-tabs" id="profile-tabs"></div>
+      </section>
+
+      <!-- 4 KPI Cards -->
+      <section class="kpi-grid" id="kpi-grid"></section>
+
+      <!-- Main Charts Row 1: VRAM Breakdown + Speed Multi-tab -->
+      <section class="grid-2">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">显存占用精准构成对比（整卡常驻增量 MiB）</h2>
+              <p class="panel-sub">逐模块实测解剖，直观呈现无损瘦身释放的每一百兆显存</p>
+            </div>
+          </div>
+          <div id="vram-breakdown-bars"></div>
+          <div class="legend" id="vram-legend"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">GPU 速度与延迟全方位对比</h2>
+              <p class="panel-sub" id="speed-sub">越低越快；竖白线为 P95 尾延迟，橙色虚线为 90ms 实时交互红线</p>
+            </div>
+            <div class="mini-tabs" id="speed-tabs">
+              <button class="mini-tab active" data-metric="firstPcm">暖首包</button>
+              <button class="mini-tab" data-metric="total">整句耗时</button>
+              <button class="mini-tab" data-metric="phase">阶段拆解</button>
+              <button class="mini-tab" data-metric="cold">冷启动/首包</button>
+            </div>
+          </div>
+          <div id="speed-chart-area"></div>
+        </div>
+      </section>
+
+      <!-- Main Charts Row 2: Pareto Frontier + Streaming Race -->
+      <section class="grid-2-eq">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">显存 × 首包帕累托前沿（越靠左下越优）</h2>
+              <p class="panel-sub">SovitsKit 在零声学量化前提下，将官方基线向“低显存 + 低延迟”双维度推进</p>
+            </div>
+          </div>
+          <svg id="pareto-svg" class="svg-box" viewBox="0 0 560 290"></svg>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">GPU 流式合成实时体感竞赛（毫秒等比回放）</h2>
+              <p class="panel-sub">对比 4.96s 句子从发请求 → 听到第一个字 → 整句生成完毕的直观差距</p>
+            </div>
+          </div>
+          <div class="race-box">
+            <div class="race-controls">
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button class="btn btn-primary" id="btn-race">▶ 播放 1× 实时对比</button>
+                <button class="btn" id="btn-race-slow">0.25× 慢放观察首包</button>
+              </div>
+              <span style="font-family:var(--mono);font-size:13px;color:#cbd5e1;" id="race-clock">t = 0 ms</span>
+            </div>
+            <div id="race-lanes"></div>
+            <div style="margin-top:12px;font-size:12px;color:var(--text-muted);" id="race-summary"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 20-run Jitter Distribution -->
+      <section class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">连续 20 次正式请求首包抖动分布（ms）</h2>
+            <p class="panel-sub">实测连续请求的真实首包落点，验证默认档位 20/20 稳定低于 90ms 红线</p>
+          </div>
+        </div>
+        <svg id="jitter-svg" class="svg-box" viewBox="0 0 920 220"></svg>
+      </section>
+
+      <!-- Audio A/B Full-Width -->
+      <section class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">GPU 无损音频 A/B 实测对照（同句同种子 seed=9001）</h2>
+            <p class="panel-sub">档位 A 与档位 B 32/32 逐位完全一致（SHA256 相同），相对官方基线 Log-Mel 余弦 0.9991</p>
+          </div>
+        </div>
+        <div class="notice-banner" id="audio-offline-note-gpu">
+          当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可直接试听与绘制本地 WAV 波形。
+        </div>
+        <div class="audio-grid-3" id="audio-grid-gpu"></div>
+      </section>
+
+      <!-- Full Data Table -->
+      <section class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">GPU 完整实测指标总表（同模型 · 同测试条件）</h2>
+            <p class="panel-sub">覆盖常驻/峰值显存、首包/整句延迟、实时倍率、冷启动、打断取消与音质保真</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="full-table-gpu"></table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ===================== PURE CPU VIEW ===================== -->
+    <div id="view-cpu" class="view-section hidden">
+      <!-- 4 CPU KPI Cards -->
+      <section class="kpi-grid" id="cpu-kpi-grid"></section>
+
+      <!-- CPU Charts Row 1: Phase Breakdown + Optimization Attribution -->
+      <section class="grid-2">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">纯 CPU 单句耗时结构拆解（5.40s 音频 · 4 threads）</h2>
+              <p class="panel-sub">无显卡环境下无需 TensorRT，依然通过架构级优化减少 876 ms 整句耗时</p>
+            </div>
+          </div>
+          <div id="cpu-phase-bars"></div>
+          <div class="legend" id="cpu-phase-legend"></div>
+
+          <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border);">
+            <div style="font-size:13px;font-weight:700;margin-bottom:10px;">首包 / 整句 / 冷启动直观对照（ms）</div>
+            <div id="cpu-metric-bars"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">纯 CPU 核心优化项归因（npm 开箱生效）</h2>
+              <p class="panel-sub">所有优化均为纯算子/缓存与生命周期改造，零声学量化、零音质折损</p>
+            </div>
+          </div>
+          <div class="opt-list" id="cpu-opt-list"></div>
+        </div>
+      </section>
+
+      <!-- CPU Streaming Race -->
+      <section class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">纯 CPU 流式合成实时体感竞赛（5.40s 音频 · 0 VRAM）</h2>
+            <p class="panel-sub">SovitsKit 在纯 CPU 下即可达到 1.69× 实时倍率（RTF 0.590），流式边生成边播放无卡顿</p>
+          </div>
+        </div>
+        <div class="race-box">
+          <div class="race-controls">
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button class="btn btn-primary" id="btn-cpu-race">▶ 播放 1× 实时对比</button>
+              <button class="btn" id="btn-cpu-race-fast">2× 快进对比</button>
+            </div>
+            <span style="font-family:var(--mono);font-size:13px;color:#cbd5e1;" id="cpu-race-clock">t = 0 ms</span>
+          </div>
+          <div id="cpu-race-lanes"></div>
+          <div style="margin-top:12px;font-size:12px;color:var(--text-muted);" id="cpu-race-summary"></div>
+        </div>
+      </section>
+
+      <!-- CPU Audio A/B -->
+      <section class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">纯 CPU 音频 A/B 实测对照（同句同种子 seed=9001）</h2>
+            <p class="panel-sub">相同 5.40s 音频长度（172,800 采样点），BF16 波形相关 0.9971，切回 FP32 可达 1.000000 逐位一致</p>
+          </div>
+        </div>
+        <div class="notice-banner" id="audio-offline-note-cpu">
+          当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可直接试听与绘制本地 CPU WAV 波形。
+        </div>
+        <div class="audio-grid-2" id="audio-grid-cpu"></div>
+      </section>
+
+      <!-- Full CPU Metrics Table -->
+      <section class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">纯 CPU 完整实测指标对照表（Ryzen 7 9700X · 4 threads）</h2>
+            <p class="panel-sub">涵盖延迟、实时率、说话人特征重算开销、冷启动、内存 RSS 与音频一致性</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="full-table-cpu"></table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ===================== SHARED: npm QUICK START ===================== -->
+    <section class="panel" style="margin-bottom:20px;">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">📦 npm 快速接入（按硬件一行切换档位）</h2>
+          <p class="panel-sub">发布为轻量 npm 包 <code>sovitskit</code>，同一套 TypeScript 流式 API 透明适配纯 CPU 与 GPU TensorRT</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <div class="mini-tabs" id="npm-tabs">
+            <button class="mini-tab active" data-snippet="tier_a">GPU 档位 A (默认)</button>
+            <button class="mini-tab" data-snippet="tier_b">GPU 档位 B (省显存)</button>
+            <button class="mini-tab" data-snippet="cpu">纯 CPU (0 VRAM)</button>
+          </div>
+          <button class="btn" id="btn-copy-snippet" style="padding:5px 11px;font-size:12px;">复制代码</button>
+        </div>
+      </div>
+      <pre class="code-box" id="npm-code-box"></pre>
+    </section>
+
+    <!-- ===================== SHARED: LIVE INTERACTIVE LAB ===================== -->
+    <section class="panel live-panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">⚡ 实机交互实验台（Live Lab · 支持 GPU 与纯 CPU 真实流式合成）</h2>
+          <p class="panel-sub">按需加载指定档位，输入任意中文实时流式播放 S16LE PCM，即时观测显存增量、首包耗时与瞬时取消</p>
+        </div>
+        <div style="font-family:var(--mono);font-size:12px;color:var(--text-muted);" id="live-badge">未加载引擎（当前 0 显存占用）</div>
+      </div>
+
+      <div class="notice-banner" id="live-offline-note">
+        请先在项目根目录运行 <code>node demo/server.mjs</code>，然后打开 <code>http://127.0.0.1:9890</code> 启用实机流式合成与实时硬件监控。
+      </div>
+
+      <div class="live-controls">
+        <select id="live-mode-select">
+          <option value="tier_a">GPU 档位 A · 默认极速无损 (G2PW CPU + BERT GPU FP16 + 单 GPT TRT)</option>
+          <option value="tier_b">GPU 档位 B · 极致省显存无损 (G2PW CPU + BERT CPU BF16 + 单 GPT TRT)</option>
+          <option value="sovitskit_cpu">纯 CPU 模式 · 无独显开箱即用 (0 VRAM · 静态 KV + 缓存)</option>
+          <option value="official_cuda">对照组 · 无 TRT 普通 PyTorch CUDA (加速关闭)</option>
+        </select>
+        <button class="btn btn-primary" id="btn-live-start">启动/切换引擎</button>
+        <button class="btn btn-danger" id="btn-live-stop" disabled>关闭并释放资源</button>
+      </div>
+
+      <textarea id="live-text">早上好，今天也要打起精神，一起把接下来的事情做好吧。</textarea>
+
+      <div class="live-controls" style="margin-bottom:0;">
+        <button class="btn btn-primary" id="btn-live-synth" disabled>▶ 实机流式合成并播放</button>
+        <button class="btn btn-danger" id="btn-live-cancel" disabled>■ 立即取消 (Cancel)</button>
+        <span style="font-size:12px;color:var(--text-muted);">提示：首次请求含参考音频特征初始化，第 2 次起为真实暖请求延迟。</span>
+      </div>
+
+      <div class="live-metrics">
+        <div class="live-stat"><div class="k">本次首包延迟 (TTFA)</div><div class="v" id="lv-first">—</div></div>
+        <div class="live-stat"><div class="k">本次整句耗时</div><div class="v" id="lv-total">—</div></div>
+        <div class="live-stat"><div class="k">实时率 RTF</div><div class="v" id="lv-rtf">—</div></div>
+        <div class="live-stat"><div class="k">PyTorch Reserved</div><div class="v" id="lv-torch">—</div></div>
+        <div class="live-stat"><div class="k">整卡显存增量 (VRAM)</div><div class="v" id="lv-vram">—</div></div>
+      </div>
+      <div class="log-line" id="live-log">就绪。</div>
+    </section>
+  </div>
+
+  <script>
+    // 内置离线完整实测快照（直接打开 index.html 亦可完整展示；通过 server.mjs 启动时自动同步加载 /data.json）
+    const EMBEDDED_DATA = {
+      meta: {
+        packageName: "sovitskit",
+        version: "0.2.0",
+        hardwareGpu: "NVIDIA GeForce RTX 5080 (16 GB) · AMD Ryzen 7 9700X (4 threads)",
+        hardwareCpu: "AMD Ryzen 7 9700X · Pure CPU (4 threads · 0 VRAM)",
+        model: "GPT-SoVITS V2ProPlus（同模型权重 · 同参考音频 · 零声学量化）",
+        upstreamCommit: "e91506f1fba265e1841617c3042a1573206a7351",
+        targetText: "早上好，今天也要打起精神，一起把接下来的事情做好吧。",
+        params: "zh · streaming=true · seed=9001 · topK=5 · topP=0.8 · temperature=0.7"
+      },
+      profiles: [
+        {
+          id: "official_cuda", name: "官方 GPT-SoVITS 源码 (CUDA)", shortName: "官方原版 (CUDA)", badge: "官方基线", color: "#ef4444",
+          summary: "上游 e91506f 原版 PyTorch CUDA FP16 + ORT CUDA G2PW，无 TensorRT 与显存生命周期瘦身。",
+          startupMs: 13746, firstReqMs: 39413, graphSetupMs: 0,
+          firstPcmP50: 166.3, firstPcmP95: 192.41, firstPcmMin: 157.73, firstPcmMax: 205.0,
+          totalP50: 671.3, totalP95: 738.66, audioSeconds: 4.88, rtfP50: 0.1376, realtimeFactor: 7.27, cancelAckMs: 5.9,
+          vramLoadedDeltaMiB: 2850, vramWarmDeltaMiB: 3315, vramPeakDeltaMiB: 3315,
+          torchAllocatedMiB: 1390, torchReservedMiB: 1740,
+          phaseBreakdown: { gptArMs: 500.4, sovitsMs: 66.5, frontendOtherMs: 104.4 },
+          vramBreakdown: [
+            { label: "G2PW (ORT CUDA FP32)", mib: 1178, color: "#f97316" },
+            { label: "BERT (24层+LMHead)", mib: 621, color: "#a855f7" },
+            { label: "GPT+SoVITS+HuBERT+SV", mib: 595, color: "#3b82f6" },
+            { label: "PyTorch 分配器碎片", mib: 350, color: "#eab308" },
+            { label: "CUDA / cuDNN 运行时底噪", mib: 571, color: "#64748b" }
+          ],
+          audio: { key: "official_cuda", rms: 0.13581, peak: 0.876, clipped: 0, logMelCosVsBase: 1.0, shaMatch: "官方基准波形" },
+          samplesFirstPcm: [162.1, 165.4, 166.3, 171.1, 164.8, 168.9, 169.5, 163.2, 174.6, 167.0, 165.8, 166.9, 172.3, 164.1, 168.0, 170.4, 189.2, 192.4, 166.1, 165.0]
+        },
+        {
+          id: "sovitskit_tier_a", name: "SovitsKit 默认 · 档位 A（极速无损）", shortName: "档位 A · 默认推荐", badge: "默认推荐", color: "#10b981",
+          summary: "单 GPT FP16 双 Profile TRT + 融合 SoVITS(160帧) + G2PW CPU FP32 + BERT 22层 GPU FP16 + 延迟上卡消碎片。",
+          startupMs: 7794, firstReqMs: 17551, graphSetupMs: 29.0,
+          firstPcmP50: 68.1, firstPcmP95: 74.82, firstPcmMin: 63.0, firstPcmMax: 78.77,
+          totalP50: 207.92, totalP95: 223.07, audioSeconds: 4.96, rtfP50: 0.0419, realtimeFactor: 23.86, cancelAckMs: 1.1,
+          vramLoadedDeltaMiB: 1303, vramWarmDeltaMiB: 1414, vramPeakDeltaMiB: 2009,
+          torchAllocatedMiB: 685.8, torchReservedMiB: 744.0,
+          phaseBreakdown: { gptArMs: 146.9, sovitsMs: 21.6, frontendOtherMs: 39.4 },
+          vramBreakdown: [
+            { label: "G2PW (已迁至 CPU)", mib: 0, color: "#f97316" },
+            { label: "BERT (剪枝 22层 FP16)", mib: 571, color: "#a855f7" },
+            { label: "单 GPT+SoVITS TRT+KV+Scratch", mib: 405, color: "#3b82f6" },
+            { label: "PyTorch 分配器碎片", mib: 58, color: "#eab308" },
+            { label: "CUDA / TRT 运行时底噪", mib: 380, color: "#64748b" }
+          ],
+          audio: { key: "tier_a", rms: 0.13577, peak: 0.8564, clipped: 0, logMelCosVsBase: 0.99908, shaMatch: "32/32 逐位一致 (dd7b568c)" },
+          samplesFirstPcm: [71.23, 70.78, 72.05, 66.54, 73.72, 78.77, 73.25, 71.28, 66.31, 68.46, 67.31, 64.74, 74.61, 67.74, 67.15, 70.25, 63.00, 66.05, 65.17, 64.74]
+        },
+        {
+          id: "sovitskit_tier_b", name: "SovitsKit 共卡版 · 档位 B（极致省显存无损）", shortName: "档位 B · 极致省显存", badge: "显存最低 -77%", color: "#06b6d4",
+          summary: "在档位 A 基础上将 22 层 BERT 迁至 CPU BF16 + 多句后台异步预取，常驻显存压至 +751 MiB，音频与档位 A 逐位 100% 相同。",
+          startupMs: 7059, firstReqMs: 6978, graphSetupMs: 32.6,
+          firstPcmP50: 87.66, firstPcmP95: 91.1, firstPcmMin: 83.15, firstPcmMax: 93.61,
+          totalP50: 227.31, totalP95: 237.68, audioSeconds: 4.96, rtfP50: 0.0458, realtimeFactor: 21.82, cancelAckMs: 1.81,
+          vramLoadedDeltaMiB: 693, vramWarmDeltaMiB: 751, vramPeakDeltaMiB: 1132,
+          torchAllocatedMiB: 104.1, torchReservedMiB: 134.0,
+          phaseBreakdown: { gptArMs: 151.3, sovitsMs: 23.6, frontendOtherMs: 52.4 },
+          vramBreakdown: [
+            { label: "G2PW (已迁至 CPU)", mib: 0, color: "#f97316" },
+            { label: "BERT (已迁至 CPU BF16)", mib: 0, color: "#a855f7" },
+            { label: "单 GPT+SoVITS TRT+KV+Scratch", mib: 390, color: "#3b82f6" },
+            { label: "PyTorch 分配器碎片", mib: 30, color: "#eab308" },
+            { label: "CUDA / TRT 运行时底噪", mib: 331, color: "#64748b" }
+          ],
+          audio: { key: "tier_b", rms: 0.13577, peak: 0.8564, clipped: 0, logMelCosVsBase: 0.99908, shaMatch: "与档位 A 100% 逐位一致 (dd7b568c)" },
+          samplesFirstPcm: [84.57, 87.99, 88.40, 87.99, 86.04, 85.25, 87.70, 93.61, 89.78, 90.67, 90.97, 87.63, 86.52, 83.15, 86.81, 88.40, 83.18, 86.58, 87.99, 87.52]
+        }
+      ],
+      cpuProfiles: [
+        {
+          id: "official_cpu", name: "官方 GPT-SoVITS 源码 (纯 CPU)", shortName: "官方原版 (CPU)", badge: "CPU 官方基线", color: "#ef4444",
+          startupMs: 5241.4, firstReqMs: 3005.7, firstPcmMs: 2041.3, totalMs: 4063.2,
+          audioSeconds: 5.4, rtf: 0.7524, realtimeFactor: 1.33, cancelAckMs: 192.4,
+          speakerEmbeddingCalls: 2, speakerEmbeddingMs: 415.5, vramMiB: 0, rssLoadedMiB: 3250, rssWarmMiB: 4450,
+          phaseBreakdown: { gptArMs: 1970.0, sovitsMs: 1290.0, speakerMs: 415.5, frontendOtherMs: 387.7 },
+          audio: { key: "official_cpu", rms: 0.1356, clipped: 0, waveCorr: 1.0, label: "官方 CPU 基准波形 (5.40s)" }
+        },
+        {
+          id: "sovitskit_cpu", name: "SovitsKit 优化版 (纯 CPU · npm 开箱即用)", shortName: "SovitsKit (纯 CPU)", badge: "无显卡推荐", color: "#10b981",
+          startupMs: 4742.5, firstReqMs: 3237.0, firstPcmMs: 1595.5, firstPcmFp32Ms: 1547.1, totalMs: 3186.8, totalFp32Ms: 3181.1,
+          audioSeconds: 5.4, rtf: 0.5902, realtimeFactor: 1.69, cancelAckMs: 182.6,
+          speakerEmbeddingCalls: 0, speakerEmbeddingMs: 0, vramMiB: 0, rssLoadedMiB: 3096, rssWarmMiB: 4281,
+          phaseBreakdown: { gptArMs: 1791.0, sovitsMs: 1045.9, speakerMs: 0, frontendOtherMs: 349.9 },
+          audio: { key: "sovitskit_cpu", rms: 0.1355, clipped: 0, waveCorr: 0.99708, waveCorrFp32: 1.0, label: "波形相关 0.9971 (BF16) · 1.0000 (FP32)" }
+        }
+      ],
+      cpuOptimizations: [
+        { title: "说话人特征 (ERes2Net) + ge 跨请求缓存", gain: "-415 ms / 次", detail: "官方源码在纯 CPU 下每次请求重跑 2 次说话人编码与参考声学投影；SovitsKit 自动缓存 sv_emb 与 ge，暖请求降至 0 ms。" },
+        { title: "GPT AR 静态预分配 KV Cache + 批量采样", gain: "-179 ms / 句", detail: "消除每步 torch.cat 分配与内存复制，结合去 @torch.jit.script 与 4 步一检 EOS 机制，纯 CPU 自回归显著减负。" },
+        { title: "SoVITS 流式文本分支缓存 + SOLA 窗函数缓存", gain: "-244 ms / 句", detail: "TextEncoder 文本分支同句跨分片复用，消除重复计算与 Hann 窗频繁重分配，波形逐位等价。" },
+        { title: "BERT 22 层无损剪枝 + 懒导入重模块", gain: "-499 ms 冷启动", detail: "跳过未使用的第 23/24 层与 LM Head，并推迟 BigVGAN / peft / librosa 导入，npm 服务启动更快、常驻内存更低。" }
+      ]
+    };
+
+    const NPM_SNIPPETS = {
+      tier_a: `// 1) 安装 npm 包：npm install sovitskit
+// 2) 初始化配置：npx sovitskit init
+import { Session, loadConfig } from 'sovitskit';
+
+const cfg = await loadConfig('sovitskit.local.json');
+cfg.device = 'cuda';
+cfg.acceleration = 'trt-gpt-sovits'; // 单 GPT FP16 + 融合 SoVITS TRT
+cfg.g2pwDevice = 'cpu';              // 默认 CPU FP32，释放 1.18 GiB 显存
+cfg.bertDevice = 'cuda';             // 默认 22 层 GPU FP16 · 首包 68ms / 显存 +1.41 GiB
+
+const session = await Session.start(cfg);
+const stream = session.synthesizeStream({ text: '早上好，今天也要打起精神！', seed: 9001, streaming: true });
+for await (const { pcm, sampleRate } of stream) { /* 实时播放 S16LE PCM */ }`,
+      tier_b: `// 档位 B（多任务共卡极致省显存：仅 +751 MiB 显存，与档位 A 逐位 100% 一致）
+import { Session, loadConfig } from 'sovitskit';
+
+const cfg = await loadConfig('sovitskit.local.json');
+cfg.device = 'cuda';
+cfg.acceleration = 'trt-gpt-sovits';
+cfg.g2pwDevice = 'cpu';              // G2PW CPU FP32（零多音字漂移）
+cfg.bertDevice = 'cpu';              // 22 层 BERT 迁至 CPU + 多句异步预取
+cfg.bertCpuDtype = 'bf16';           // 暖首包 87.7ms · 常驻显存仅 +751 MiB (-77.3%)
+
+const session = await Session.start(cfg);
+const stream = session.synthesizeStream({ text: '共卡运行 LLM 与 TTS 互不抢占显存。', streaming: true });
+for await (const { pcm } of stream) { /* 流式输出 */ }`,
+      cpu: `// 纯 CPU 模式（无独立显卡 · 0 VRAM · 1.69× 实时倍率 · 开箱即用）
+import { Session, loadConfig } from 'sovitskit';
+
+const cfg = await loadConfig('sovitskit.local.json');
+cfg.device = 'cpu';
+cfg.acceleration = 'none';
+cfg.cacheSpeaker = true;             // 自动缓存 ERes2Net + ge，省去 415ms/次重算
+cfg.g2pwDevice = 'cpu';
+cfg.bertDevice = 'cpu';
+cfg.bertCpuDtype = 'bf16';           // 需 1.0000 逐位一致时可设为 'fp32'
+
+const session = await Session.start(cfg);
+const stream = session.synthesizeStream({ text: '没有显卡也能流畅流式合成语音。', streaming: true });
+for await (const { pcm } of stream) { /* 边合成边播放 */ }`
+    };
+
+    let DATA = EMBEDDED_DATA;
+    let activeEnv = 'gpu';
+    let selectedId = 'sovitskit_tier_a';
+    let speedTab = 'firstPcm';
+    let npmSnippet = 'tier_a';
+    let serverOnline = false;
+    let audioAvailable = {};
+    let lastAudioSig = '';
+    let liveCapabilities = null;
+    let raceRaf = null;
+    let cpuRaceRaf = null;
+
+    const $ = id => document.getElementById(id);
+    const getBase = () => DATA.profiles.find(p => p.id === 'official_cuda');
+    const getSelected = () => DATA.profiles.find(p => p.id === selectedId) || DATA.profiles[1];
+    const getCpuBase = () => DATA.cpuProfiles.find(p => p.id === 'official_cpu');
+    const getCpuOpt = () => DATA.cpuProfiles.find(p => p.id === 'sovitskit_cpu');
+
+    function renderMeta() {
+      $('meta-hw').textContent = activeEnv === 'gpu' ? DATA.meta.hardwareGpu : DATA.meta.hardwareCpu;
+      $('meta-model').textContent = DATA.meta.model;
+      $('meta-params').textContent = DATA.meta.params;
+      $('env-hint').innerHTML = activeEnv === 'gpu'
+        ? `对比基准：上游官方 GPT-SoVITS 源码 (<code>e91506f</code> · PyTorch CUDA)，同权重同种子实测`
+        : `对比基准：上游官方 GPT-SoVITS 源码 (<code>e91506f</code> · Pure CPU 4 threads)，0 显存开箱对比`;
+    }
+
+    function renderTabs() {
+      const container = $('profile-tabs');
+      container.innerHTML = '';
+      DATA.profiles.filter(p => p.id !== 'official_cuda').forEach(p => {
+        const btn = document.createElement('button');
+        btn.className = 'profile-tab' + (p.id === selectedId ? ' active' : '');
+        btn.style.setProperty('--tab-color', p.color);
+        btn.innerHTML = `
+          <span class="tab-dot" style="background:${p.color}"></span>
+          <span>${p.shortName}</span>
+          <span class="tab-badge">${p.badge}</span>
+        `;
+        btn.onclick = () => {
+          selectedId = p.id;
+          renderGpuView();
+        };
+        container.appendChild(btn);
+      });
+    }
+
+    function renderGpuKpis() {
+      const base = getBase();
+      const cur = getSelected();
+      const firstSpeedup = (base.firstPcmP50 / cur.firstPcmP50).toFixed(2);
+      const totalSpeedup = (base.totalP50 / cur.totalP50).toFixed(2);
+      const vramSavedPct = ((1 - cur.vramWarmDeltaMiB / base.vramWarmDeltaMiB) * 100).toFixed(1);
+      const vramSavedMiB = base.vramWarmDeltaMiB - cur.vramWarmDeltaMiB;
+
+      $('kpi-grid').innerHTML = `
+        <div class="kpi-card" style="--card-accent:${cur.color}">
+          <div class="kpi-head">
+            <span>暖首包延迟 (TTFA P50)</span>
+            <span class="kpi-delta">${firstSpeedup}× 更快</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">${cur.firstPcmP50.toFixed(1)}</span>
+            <span class="kpi-unit">ms</span>
+          </div>
+          <div class="kpi-compare">
+            <span>P95: ${cur.firstPcmP95.toFixed(1)} ms · max ${cur.firstPcmMax.toFixed(1)} ms</span>
+            <span class="base">官方 ${base.firstPcmP50.toFixed(1)} ms</span>
+          </div>
+        </div>
+
+        <div class="kpi-card" style="--card-accent:${cur.color}">
+          <div class="kpi-head">
+            <span>整句合成耗时 (4.96s 音频)</span>
+            <span class="kpi-delta">${totalSpeedup}× 更快</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">${cur.totalP50.toFixed(1)}</span>
+            <span class="kpi-unit">ms</span>
+          </div>
+          <div class="kpi-compare">
+            <span>实时倍率 <strong>${cur.realtimeFactor.toFixed(1)}×</strong> (RTF ${cur.rtfP50.toFixed(4)})</span>
+            <span class="base">官方 ${base.totalP50.toFixed(1)} ms</span>
+          </div>
+        </div>
+
+        <div class="kpi-card" style="--card-accent:#06b6d4">
+          <div class="kpi-head">
+            <span>暖态常驻显存增量 (VRAM)</span>
+            <span class="kpi-delta">-${vramSavedPct}% (-${vramSavedMiB} MiB)</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">${cur.vramWarmDeltaMiB}</span>
+            <span class="kpi-unit">MiB</span>
+          </div>
+          <div class="kpi-compare">
+            <span>Torch Reserved ${cur.torchReservedMiB.toFixed(0)} MiB</span>
+            <span class="base">官方 ${base.vramWarmDeltaMiB} MiB</span>
+          </div>
+        </div>
+
+        <div class="kpi-card" style="--card-accent:#8b5cf6">
+          <div class="kpi-head">
+            <span>音质保真 · 取消响应</span>
+            <span class="kpi-delta">零声学量化</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">${(cur.audio.logMelCosVsBase * 100).toFixed(2)}%</span>
+            <span class="kpi-unit">Log-Mel 余弦</span>
+          </div>
+          <div class="kpi-compare">
+            <span>取消确认 ${cur.cancelAckMs.toFixed(2)} ms · 0 削波</span>
+            <span style="color:#a7f3d0;">${cur.audio.shaMatch.split(' ')[0]}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderVramBreakdown() {
+      const maxMib = Math.max(...DATA.profiles.map(p => p.vramWarmDeltaMiB));
+      const wrap = $('vram-breakdown-bars');
+      wrap.innerHTML = DATA.profiles.map(p => {
+        const isSel = p.id === selectedId || p.id === 'official_cuda';
+        const segs = p.vramBreakdown.filter(s => s.mib > 0).map(s => {
+          const pct = (s.mib / maxMib) * 100;
+          const showText = pct > 9.5;
+          return `<div class="vram-seg" style="width:${pct.toFixed(2)}%;background:${s.color};opacity:${isSel ? 1 : 0.55}" title="${s.label}: ${s.mib} MiB">${showText ? s.mib + 'M' : ''}</div>`;
+        }).join('');
+        const diff = p.id === 'official_cuda'
+          ? '官方基准'
+          : `-${Math.round((1 - p.vramWarmDeltaMiB / getBase().vramWarmDeltaMiB) * 100)}%`;
+        return `
+          <div class="vram-row">
+            <div class="vram-row-top">
+              <div class="vram-name">
+                <span class="tab-dot" style="background:${p.color}"></span>
+                <span style="${p.id === selectedId ? 'color:#fff' : 'color:#cbd5e1'}">${p.shortName}</span>
+                ${p.id === selectedId ? '<span class="tab-badge" style="background:rgba(16,185,129,0.2);color:#6ee7b7;">当前对比</span>' : ''}
+              </div>
+              <div class="vram-total" style="color:${p.id === 'official_cuda' ? '#fca5a5' : '#6ee7b7'}">
+                +${p.vramWarmDeltaMiB} MiB <span style="font-size:11.5px;color:#94a3b8;font-weight:500;">(${diff} · 峰值 +${p.vramPeakDeltaMiB})</span>
+              </div>
+            </div>
+            <div class="vram-track">${segs}</div>
+          </div>
+        `;
+      }).join('');
+
+      const legendItems = [
+        { label: "G2PW (ORT CUDA)", color: "#f97316" },
+        { label: "BERT 权重", color: "#a855f7" },
+        { label: "GPT + SoVITS + KV/Scratch", color: "#3b82f6" },
+        { label: "PyTorch 分配器碎片", color: "#eab308" },
+        { label: "CUDA / TRT 运行时底噪", color: "#64748b" }
+      ];
+      $('vram-legend').innerHTML = legendItems.map(i =>
+        `<span class="legend-item"><span class="legend-swatch" style="background:${i.color}"></span>${i.label}</span>`
+      ).join('');
+    }
+
+    function renderSpeedChart() {
+      const area = $('speed-chart-area');
+      const sub = $('speed-sub');
+
+      if (speedTab === 'firstPcm') {
+        sub.textContent = '越低越快；竖白线为 P95 尾延迟，橙色虚线为 90ms 实时交互红线';
+        const maxVal = 210;
+        const line90Pct = (90 / maxVal) * 100;
+        area.innerHTML = DATA.profiles.map(p => {
+          const w = (p.firstPcmP50 / maxVal) * 100;
+          const p95 = (p.firstPcmP95 / maxVal) * 100;
+          const x = (getBase().firstPcmP50 / p.firstPcmP50).toFixed(2);
+          return `
+            <div class="bar-row">
+              <div class="bar-meta">
+                <span>${p.shortName}</span>
+                <span style="font-family:var(--mono);font-weight:700;">
+                  ${p.firstPcmP50.toFixed(1)} ms <span style="color:#94a3b8;font-weight:400;">(P95 ${p.firstPcmP95.toFixed(1)} · ${p.id === 'official_cuda' ? '1.00×' : x + '×'})</span>
+                </span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${w.toFixed(1)}%;background:${p.color};">${p.firstPcmP50.toFixed(0)}ms</div>
+                <div class="bar-p95-mark" style="left:${p95.toFixed(1)}%;" title="P95: ${p.firstPcmP95} ms"></div>
+                <div class="threshold-line" style="left:${line90Pct.toFixed(1)}%;" title="90 ms 交互红线"></div>
+              </div>
+            </div>
+          `;
+        }).join('') + `<div style="font-size:11.5px;color:#fbbf24;text-align:right;margin-top:6px;">┆ 橙色虚线 = 90 ms 交互首包红线（档位 A 20/20 稳居红线内）</div>`;
+      } else if (speedTab === 'total') {
+        sub.textContent = '整句 ~4.9s 音频全部生成完毕耗时（越低越快），括号内为实时倍率';
+        const maxVal = 760;
+        area.innerHTML = DATA.profiles.map(p => {
+          const w = (p.totalP50 / maxVal) * 100;
+          const p95 = (p.totalP95 / maxVal) * 100;
+          const x = (getBase().totalP50 / p.totalP50).toFixed(2);
+          return `
+            <div class="bar-row">
+              <div class="bar-meta">
+                <span>${p.shortName}</span>
+                <span style="font-family:var(--mono);font-weight:700;">
+                  ${p.totalP50.toFixed(1)} ms <span style="color:#94a3b8;font-weight:400;">(${p.realtimeFactor.toFixed(1)}× 实时 · ${p.id === 'official_cuda' ? '1.00×' : x + '×'})</span>
+                </span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${w.toFixed(1)}%;background:${p.color};">${p.totalP50.toFixed(0)}ms</div>
+                <div class="bar-p95-mark" style="left:${p95.toFixed(1)}%;"></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } else if (speedTab === 'phase') {
+        sub.textContent = '单次暖请求内部耗时拆解：GPT AR 自回归 vs SoVITS 声码器 vs 前端/后处理';
+        const maxVal = 700;
+        area.innerHTML = DATA.profiles.map(p => {
+          const b = p.phaseBreakdown;
+          const tot = b.gptArMs + b.sovitsMs + b.frontendOtherMs;
+          const w1 = (b.gptArMs / maxVal) * 100;
+          const w2 = (b.sovitsMs / maxVal) * 100;
+          const w3 = (b.frontendOtherMs / maxVal) * 100;
+          return `
+            <div class="bar-row">
+              <div class="bar-meta">
+                <span>${p.shortName}</span>
+                <span style="font-family:var(--mono);font-size:12px;color:#cbd5e1;">
+                  GPT ${b.gptArMs.toFixed(0)} + SoVITS ${b.sovitsMs.toFixed(0)} + 前端 ${b.frontendOtherMs.toFixed(0)} = <strong>${tot.toFixed(0)} ms</strong>
+                </span>
+              </div>
+              <div class="vram-track" style="height:22px;">
+                <div class="vram-seg" style="width:${w1.toFixed(1)}%;background:#3b82f6;">${w1 > 12 ? 'GPT ' + b.gptArMs.toFixed(0) : ''}</div>
+                <div class="vram-seg" style="width:${w2.toFixed(1)}%;background:#10b981;">${w2 > 8 ? b.sovitsMs.toFixed(0) : ''}</div>
+                <div class="vram-seg" style="width:${w3.toFixed(1)}%;background:#f59e0b;">${w3 > 8 ? b.frontendOtherMs.toFixed(0) : ''}</div>
+              </div>
+            </div>
+          `;
+        }).join('') + `
+          <div class="legend" style="margin-top:10px;padding-top:10px;">
+            <span class="legend-item"><span class="legend-swatch" style="background:#3b82f6"></span>GPT AR 自回归</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#10b981"></span>SoVITS 声码器流式解码</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#f59e0b"></span>文本前端 (G2PW/BERT) + IPC</span>
+          </div>
+        `;
+      } else if (speedTab === 'cold') {
+        sub.textContent = '冷启动到 Ready 时间 + 首次冷请求到首包（ms），档位 B 彻底消除首次 CUDA 前端 JIT';
+        const maxVal = 55000;
+        area.innerHTML = DATA.profiles.map(p => {
+          const w1 = (p.startupMs / maxVal) * 100;
+          const w2 = (p.firstReqMs / maxVal) * 100;
+          const tot = (p.startupMs + p.firstReqMs) / 1000;
+          return `
+            <div class="bar-row">
+              <div class="bar-meta">
+                <span>${p.shortName}</span>
+                <span style="font-family:var(--mono);font-size:12px;">
+                  启动 ${(p.startupMs/1000).toFixed(1)}s + 首请求 ${(p.firstReqMs/1000).toFixed(1)}s = <strong>${tot.toFixed(1)}s</strong>
+                </span>
+              </div>
+              <div class="vram-track" style="height:22px;">
+                <div class="vram-seg" style="width:${w1.toFixed(1)}%;background:#6366f1;">${(p.startupMs/1000).toFixed(1)}s</div>
+                <div class="vram-seg" style="width:${w2.toFixed(1)}%;background:${p.color};">${(p.firstReqMs/1000).toFixed(1)}s</div>
+              </div>
+            </div>
+          `;
+        }).join('') + `
+          <div class="legend" style="margin-top:10px;padding-top:10px;">
+            <span class="legend-item"><span class="legend-swatch" style="background:#6366f1"></span>进程启动 → Ready（去 TorchScript + 懒导入）</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#06b6d4"></span>首次请求 → 首包（档位 B 仅 7.0s，比官方 39.4s 快 5.6×）</span>
+          </div>
+        `;
+      }
+    }
+
+    function renderPareto() {
+      const svg = $('pareto-svg');
+      const pad = { l: 58, r: 28, t: 24, b: 42 };
+      const W = 560, H = 290;
+      const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+      const maxX = 3600, maxY = 190;
+      const sx = x => pad.l + (x / maxX) * pw;
+      const sy = y => pad.t + ph - (y / maxY) * ph;
+
+      let grid = '';
+      for (let x = 0; x <= 3500; x += 700) {
+        const gx = sx(x);
+        grid += `<line x1="${gx}" y1="${pad.t}" x2="${gx}" y2="${pad.t + ph}" stroke="rgba(148,163,184,0.12)" />`;
+        grid += `<text x="${gx}" y="${H - 16}" fill="#94a3b8" font-size="10.5" text-anchor="middle" font-family="monospace">${x}</text>`;
+      }
+      for (let y = 0; y <= 180; y += 30) {
+        const gy = sy(y);
+        grid += `<line x1="${pad.l}" y1="${gy}" x2="${pad.l + pw}" y2="${gy}" stroke="rgba(148,163,184,0.12)" />`;
+        grid += `<text x="${pad.l - 8}" y="${gy + 4}" fill="#94a3b8" font-size="10.5" text-anchor="end" font-family="monospace">${y}ms</text>`;
+      }
+
+      const y90 = sy(90);
+      const sweetZone = `
+        <rect x="${pad.l}" y="${y90}" width="${sx(1650) - pad.l}" height="${pad.t + ph - y90}" fill="rgba(16,185,129,0.08)" />
+        <line x1="${pad.l}" y1="${y90}" x2="${pad.l + pw}" y2="${y90}" stroke="#f59e0b" stroke-dasharray="5,4" stroke-width="1.3" />
+        <text x="${pad.l + pw - 4}" y="${y90 - 5}" fill="#fbbf24" font-size="10.5" text-anchor="end">90ms 交互首包红线</text>
+        <text x="${pad.l + 8}" y="${pad.t + ph - 8}" fill="#34d399" font-size="10.5">★ 黄金无损区间：显存 &lt; 1.6 GiB &amp; 首包 &lt; 90ms</text>
+      `;
+
+      const frontier = ['sovitskit_tier_b', 'sovitskit_tier_a']
+        .map(id => DATA.profiles.find(p => p.id === id))
+        .filter(Boolean)
+        .map(p => `${sx(p.vramWarmDeltaMiB).toFixed(1)},${sy(p.firstPcmP50).toFixed(1)}`)
+        .join(' ');
+
+      const base = getBase();
+      const sel = getSelected();
+      const arrow = `
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="${sel.color}" />
+          </marker>
+        </defs>
+        <line x1="${sx(base.vramWarmDeltaMiB)}" y1="${sy(base.firstPcmP50)}"
+              x2="${sx(sel.vramWarmDeltaMiB)}" y2="${sy(sel.firstPcmP50)}"
+              stroke="${sel.color}" stroke-width="2" stroke-dasharray="4,4" marker-end="url(#arr)" opacity="0.85" />
+      `;
+
+      const points = DATA.profiles.map(p => {
+        const cx = sx(p.vramWarmDeltaMiB);
+        const cy = sy(p.firstPcmP50);
+        const active = p.id === selectedId || p.id === 'official_cuda';
+        const r = active ? 9 : 7;
+        const labelCfg = {
+          sovitskit_tier_b: { dx: 12, dy: -22, anchor: 'start' },
+          sovitskit_tier_a: { dx: 14, dy: -6, anchor: 'start' },
+          official_cuda: { dx: -12, dy: 20, anchor: 'end' }
+        }[p.id] || { dx: 10, dy: -14, anchor: 'start' };
+        return `
+          <g style="cursor:pointer" onclick="window.__selectProfile('${p.id}')">
+            ${active ? `<circle cx="${cx}" cy="${cy}" r="${r + 5}" fill="${p.color}" opacity="0.22" />` : ''}
+            <circle cx="${cx}" cy="${cy}" r="${r}" fill="${p.color}" stroke="#0f172a" stroke-width="2" />
+            <text x="${cx + labelCfg.dx}" y="${cy + labelCfg.dy}" fill="#f1f5f9" font-size="11.5" font-weight="700" text-anchor="${labelCfg.anchor}">${p.shortName}</text>
+            <text x="${cx + labelCfg.dx}" y="${cy + labelCfg.dy + 13}" fill="#94a3b8" font-size="10" font-family="monospace" text-anchor="${labelCfg.anchor}">+${p.vramWarmDeltaMiB}MiB · ${p.firstPcmP50}ms</text>
+          </g>
+        `;
+      }).join('');
+
+      svg.innerHTML = `
+        ${grid}
+        ${sweetZone}
+        <polyline points="${frontier}" fill="none" stroke="rgba(16,185,129,0.55)" stroke-width="2" />
+        ${arrow}
+        ${points}
+        <text x="${pad.l + pw / 2}" y="${H - 2}" fill="#94a3b8" font-size="11" text-anchor="middle">暖态常驻显存增量 (MiB) ← 越低越省</text>
+      `;
+    }
+
+    function renderJitter() {
+      const svg = $('jitter-svg');
+      const pad = { l: 48, r: 24, t: 18, b: 32 };
+      const W = 920, H = 220;
+      const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+      const maxY = 210;
+      const sx = i => pad.l + (i / 19) * pw;
+      const sy = y => pad.t + ph - (y / maxY) * ph;
+
+      let out = '';
+      for (let y = 0; y <= 200; y += 50) {
+        const gy = sy(y);
+        out += `<line x1="${pad.l}" y1="${gy}" x2="${pad.l + pw}" y2="${gy}" stroke="rgba(148,163,184,0.12)" />`;
+        out += `<text x="${pad.l - 7}" y="${gy + 4}" fill="#94a3b8" font-size="10" text-anchor="end" font-family="monospace">${y}ms</text>`;
+      }
+      const y90 = sy(90);
+      out += `<line x1="${pad.l}" y1="${y90}" x2="${pad.l + pw}" y2="${y90}" stroke="#f59e0b" stroke-dasharray="5,4" stroke-width="1.3" />`;
+      out += `<text x="${pad.l + pw}" y="${y90 - 4}" fill="#fbbf24" font-size="10" text-anchor="end">90ms 红线</text>`;
+
+      DATA.profiles.forEach(p => {
+        const isFocus = p.id === selectedId || p.id === 'official_cuda';
+        const pts = p.samplesFirstPcm.map((v, i) => `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
+        out += `<polyline points="${pts}" fill="none" stroke="${p.color}" stroke-width="${isFocus ? 2.4 : 1.5}" opacity="${isFocus ? 0.95 : 0.45}" />`;
+        p.samplesFirstPcm.forEach((v, i) => {
+          out += `<circle cx="${sx(i).toFixed(1)}" cy="${sy(v).toFixed(1)}" r="${isFocus ? 3.2 : 2.2}" fill="${p.color}" opacity="${isFocus ? 1 : 0.55}"><title>${p.shortName} #${i + 1}: ${v} ms</title></circle>`;
+        });
+      });
+
+      for (let i = 0; i < 20; i += 4) {
+        out += `<text x="${sx(i)}" y="${H - 10}" fill="#64748b" font-size="10" text-anchor="middle" font-family="monospace">#${i + 1}</text>`;
+      }
+      svg.innerHTML = out;
+    }
+
+    function renderRaceStatic() {
+      const base = getBase();
+      const cur = getSelected();
+      const other = DATA.profiles.find(p => p.id !== 'official_cuda' && p.id !== cur.id);
+      const lanes = [base, cur, ...(other ? [other] : [])];
+      const maxT = base.totalP50 * 1.05;
+
+      $('race-lanes').innerHTML = lanes.map((p, idx) => {
+        const waitPct = (p.firstPcmP50 / maxT) * 100;
+        return `
+          <div class="race-lane gpu-race-lane" data-idx="${idx}" data-first="${p.firstPcmP50}" data-total="${p.totalP50}">
+            <div class="race-lane-head">
+              <span style="font-weight:600;color:${p.color};">${p.shortName}</span>
+              <span style="font-family:var(--mono);color:#94a3b8;">首包 ${p.firstPcmP50.toFixed(1)}ms · 整句 ${p.totalP50.toFixed(1)}ms</span>
+            </div>
+            <div class="race-track">
+              <div class="race-wait" id="rw-${idx}" style="width:0%"></div>
+              <div class="race-stream" id="rs-${idx}" style="left:${waitPct.toFixed(2)}%;width:0%;background:${p.color};"></div>
+              <div class="race-cursor" id="rc-${idx}" style="left:0%"></div>
+              <div class="race-tag" style="left:6px;" id="rt-${idx}"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      $('race-summary').innerHTML =
+        `当 <strong>${cur.shortName}</strong> 在 <span style="color:#34d399;font-family:var(--mono);">${cur.totalP50.toFixed(0)} ms</span> 全部合成完 4.96s 音频时，` +
+        `官方 GPT-SoVITS 才刚吐出首包不久（进度仅 <strong>${Math.round((cur.totalP50 / base.totalP50) * 100)}%</strong>）。`;
+      updateRaceVisual('.gpu-race-lane', 'race-clock', 'rw-', 'rs-', 'rc-', 'rt-', maxT, maxT);
+    }
+
+    function updateRaceVisual(selector, clockId, wPfx, sPfx, cPfx, tPfx, elapsedMs, maxT) {
+      $(clockId).textContent = `t = ${Math.min(elapsedMs, maxT).toFixed(0)} ms`;
+      document.querySelectorAll(selector).forEach(el => {
+        const idx = el.dataset.idx;
+        const first = Number(el.dataset.first);
+        const total = Number(el.dataset.total);
+        const curT = Math.min(elapsedMs, total);
+        const waitW = (Math.min(curT, first) / maxT) * 100;
+        const streamW = (Math.max(0, curT - first) / maxT) * 100;
+        $(`${wPfx}${idx}`).style.width = `${waitW.toFixed(2)}%`;
+        $(`${sPfx}${idx}`).style.width = `${streamW.toFixed(2)}%`;
+        $(`${cPfx}${idx}`).style.left = `${((curT / maxT) * 100).toFixed(2)}%`;
+        const tag = $(`${tPfx}${idx}`);
+        if (elapsedMs < first) {
+          tag.textContent = `等待首包 ${elapsedMs.toFixed(0)}ms…`;
+        } else if (elapsedMs < total) {
+          tag.textContent = `♪ 已发声 (${first.toFixed(0)}ms 首包) · 流式生成中`;
+        } else {
+          tag.textContent = `✓ 完成 ${total.toFixed(0)}ms（首包 ${first.toFixed(0)}ms）`;
+        }
+      });
+    }
+
+    function runGpuRace(speedMultiplier) {
+      if (raceRaf) cancelAnimationFrame(raceRaf);
+      const maxT = getBase().totalP50 * 1.05;
+      const start = performance.now();
+      const step = now => {
+        const simMs = (now - start) * speedMultiplier;
+        updateRaceVisual('.gpu-race-lane', 'race-clock', 'rw-', 'rs-', 'rc-', 'rt-', simMs, maxT);
+        raceRaf = simMs < maxT ? requestAnimationFrame(step) : null;
+      };
+      raceRaf = requestAnimationFrame(step);
+    }
+
+    function renderGpuTable() {
+      const ps = DATA.profiles;
+      const cols = ps.map(p => `<th style="color:${p.color}">${p.shortName}</th>`).join('');
+      const row = (label, fn) => `<tr><td>${label}</td>${ps.map(fn).join('')}</tr>`;
+      $('full-table-gpu').innerHTML = `
+        <thead>
+          <tr><th>核心性能 / 资源指标</th>${cols}</tr>
+        </thead>
+        <tbody>
+          ${row('暖态常驻显存增量 (nvidia-smi)', p => `<td class="mono ${p.id==='sovitskit_tier_b'?'hl-cyan':p.id==='sovitskit_tier_a'?'hl-good':'hl-bad'}">+${p.vramWarmDeltaMiB} MiB</td>`)}
+          ${row('加载空载显存增量 (loadedIdle)', p => `<td class="mono">+${p.vramLoadedDeltaMiB} MiB</td>`)}
+          ${row('运行峰值显存增量 (peakDelta)', p => `<td class="mono">+${p.vramPeakDeltaMiB} MiB</td>`)}
+          ${row('PyTorch 暖态 Allocated / Reserved', p => `<td class="mono">${p.torchAllocatedMiB.toFixed(0)} / ${p.torchReservedMiB.toFixed(0)} MiB</td>`)}
+          ${row('暖首包延迟 TTFA (P50 / P95)', p => `<td class="mono ${p.firstPcmP50 < 75 ? 'hl-good' : p.firstPcmP50 < 95 ? 'hl-cyan' : 'hl-bad'}">${p.firstPcmP50.toFixed(2)} / ${p.firstPcmP95.toFixed(2)} ms</td>`)}
+          ${row('整句合成耗时 (P50 / P95)', p => `<td class="mono">${p.totalP50.toFixed(2)} / ${p.totalP95.toFixed(2)} ms</td>`)}
+          ${row('实时倍率 (1 / RTF)', p => `<td class="mono ${p.realtimeFactor > 20 ? 'hl-good' : ''}">${p.realtimeFactor.toFixed(1)}× (RTF ${p.rtfP50.toFixed(4)})</td>`)}
+          ${row('冷启动到 Ready (startupMs)', p => `<td class="mono">${(p.startupMs/1000).toFixed(2)} s</td>`)}
+          ${row('首次请求到首包 (含 JIT/参考)', p => `<td class="mono">${(p.firstReqMs/1000).toFixed(2)} s</td>`)}
+          ${row('流式打断取消确认 (Cancel ACK)', p => `<td class="mono">${p.cancelAckMs.toFixed(2)} ms</td>`)}
+          ${row('音频无损度 (Log-Mel 余弦 / 削波)', p => `<td class="mono">${p.audio.logMelCosVsBase.toFixed(5)} / ${p.audio.clipped} 削波</td>`)}
+        </tbody>
+      `;
+    }
+
+    // ================= PURE CPU VIEW RENDERING =================
+    function renderCpuView() {
+      const base = getCpuBase();
+      const opt = getCpuOpt();
+      const ttfaSavedPct = ((1 - opt.firstPcmMs / base.firstPcmMs) * 100).toFixed(1);
+      const ttfaSpeedup = (base.firstPcmMs / opt.firstPcmMs).toFixed(2);
+      const totalSavedPct = ((1 - opt.totalMs / base.totalMs) * 100).toFixed(1);
+      const totalSpeedup = (base.totalMs / opt.totalMs).toFixed(2);
+
+      $('cpu-kpi-grid').innerHTML = `
+        <div class="kpi-card" style="--card-accent:#10b981">
+          <div class="kpi-head">
+            <span>纯 CPU 暖首包延迟 (TTFA)</span>
+            <span class="kpi-delta">-${ttfaSavedPct}% (${ttfaSpeedup}×)</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">${opt.firstPcmMs.toFixed(0)}</span>
+            <span class="kpi-unit">ms</span>
+          </div>
+          <div class="kpi-compare">
+            <span>FP32 模式下 ${opt.firstPcmFp32Ms.toFixed(0)} ms (-24.2%)</span>
+            <span class="base">官方 ${base.firstPcmMs.toFixed(0)} ms</span>
+          </div>
+        </div>
+
+        <div class="kpi-card" style="--card-accent:#06b6d4">
+          <div class="kpi-head">
+            <span>纯 CPU 整句耗时 (5.40s 音频)</span>
+            <span class="kpi-delta">-${totalSavedPct}% (${totalSpeedup}×)</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">${opt.totalMs.toFixed(0)}</span>
+            <span class="kpi-unit">ms</span>
+          </div>
+          <div class="kpi-compare">
+            <span>实时倍率 <strong>${opt.realtimeFactor.toFixed(2)}×</strong> (RTF ${opt.rtf.toFixed(3)})</span>
+            <span class="base">官方 ${base.totalMs.toFixed(0)} ms</span>
+          </div>
+        </div>
+
+        <div class="kpi-card" style="--card-accent:#f59e0b">
+          <div class="kpi-head">
+            <span>说话人特征重算开销 (SV)</span>
+            <span class="kpi-delta">-100% (-416ms)</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">0</span>
+            <span class="kpi-unit">ms / 请求</span>
+          </div>
+          <div class="kpi-compare">
+            <span>跨请求复用 sv_emb + ge</span>
+            <span class="base">官方 ${base.speakerEmbeddingMs.toFixed(0)} ms (2次/句)</span>
+          </div>
+        </div>
+
+        <div class="kpi-card" style="--card-accent:#8b5cf6">
+          <div class="kpi-head">
+            <span>独立显卡需求 · 波形保真</span>
+            <span class="kpi-delta">0 VRAM</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">0</span>
+            <span class="kpi-unit">MiB 显存</span>
+          </div>
+          <div class="kpi-compare">
+            <span>进程 RSS ${(opt.rssWarmMiB/1024).toFixed(2)} GiB</span>
+            <span style="color:#a7f3d0;">相关 ${opt.audio.waveCorr.toFixed(4)}</span>
+          </div>
+        </div>
+      `;
+
+      // Stacked Phase Breakdown
+      const maxTot = 4200;
+      $('cpu-phase-bars').innerHTML = [base, opt].map(p => {
+        const b = p.phaseBreakdown;
+        const wGpt = (b.gptArMs / maxTot) * 100;
+        const wSov = (b.sovitsMs / maxTot) * 100;
+        const wSpk = (b.speakerMs / maxTot) * 100;
+        const wFr = (b.frontendOtherMs / maxTot) * 100;
+        const diff = p.id === 'official_cpu' ? '官方基线' : `-${totalSavedPct}%`;
+        return `
+          <div class="vram-row">
+            <div class="vram-row-top">
+              <div class="vram-name">
+                <span class="tab-dot" style="background:${p.color}"></span>
+                <span>${p.shortName}</span>
+              </div>
+              <div class="vram-total" style="color:${p.id==='official_cpu'?'#fca5a5':'#6ee7b7'}">
+                ${p.totalMs.toFixed(0)} ms <span style="font-size:11.5px;color:#94a3b8;font-weight:500;">(${diff} · ${p.realtimeFactor.toFixed(2)}× 实时)</span>
+              </div>
+            </div>
+            <div class="vram-track">
+              <div class="vram-seg" style="width:${wGpt.toFixed(1)}%;background:#3b82f6;" title="GPT AR: ${b.gptArMs}ms">GPT ${b.gptArMs.toFixed(0)}</div>
+              <div class="vram-seg" style="width:${wSov.toFixed(1)}%;background:#10b981;" title="SoVITS: ${b.sovitsMs}ms">SoVITS ${b.sovitsMs.toFixed(0)}</div>
+              ${b.speakerMs > 0 ? `<div class="vram-seg" style="width:${wSpk.toFixed(1)}%;background:#ef4444;" title="说话人重复编码: ${b.speakerMs}ms">SV ${b.speakerMs.toFixed(0)}</div>` : ''}
+              <div class="vram-seg" style="width:${wFr.toFixed(1)}%;background:#f59e0b;" title="文本前端+IPC: ${b.frontendOtherMs}ms">${wFr > 7 ? b.frontendOtherMs.toFixed(0) : ''}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      $('cpu-phase-legend').innerHTML = [
+        { label: "GPT AR 自回归", color: "#3b82f6" },
+        { label: "SoVITS 声码器", color: "#10b981" },
+        { label: "说话人特征重算 (官方每句 2×)", color: "#ef4444" },
+        { label: "文本前端 (G2PW/BERT) + IPC", color: "#f59e0b" }
+      ].map(i => `<span class="legend-item"><span class="legend-swatch" style="background:${i.color}"></span>${i.label}</span>`).join('');
+
+      // Sub-bars for TTFA / Startup
+      const rows = [
+        { name: "官方原版 (CPU) · 暖首包 TTFA", val: base.firstPcmMs, max: 5500, color: "#ef4444" },
+        { name: "SovitsKit (纯 CPU) · 暖首包 TTFA", val: opt.firstPcmMs, max: 5500, color: "#10b981", tag: `-${ttfaSavedPct}%` },
+        { name: "官方原版 (CPU) · 进程冷启动", val: base.startupMs, max: 5500, color: "#f87171" },
+        { name: "SovitsKit (纯 CPU) · 进程冷启动", val: opt.startupMs, max: 5500, color: "#06b6d4", tag: `-${((1 - opt.startupMs / base.startupMs) * 100).toFixed(1)}%` }
+      ];
+      $('cpu-metric-bars').innerHTML = rows.map(r => `
+        <div class="bar-row">
+          <div class="bar-meta">
+            <span>${r.name}</span>
+            <span style="font-family:var(--mono);font-weight:700;">${r.val.toFixed(0)} ms ${r.tag ? '<span style="color:#34d399;font-size:11.5px;">(' + r.tag + ')</span>' : ''}</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:${(r.val / r.max * 100).toFixed(1)}%;background:${r.color};">${(r.val/1000).toFixed(2)}s</div>
+          </div>
+        </div>
+      `).join('');
+
+      // Optimization attribution cards
+      $('cpu-opt-list').innerHTML = DATA.cpuOptimizations.map(item => `
+        <div class="opt-item">
+          <div class="opt-item-head">
+            <span>${item.title}</span>
+            <span class="opt-gain">${item.gain}</span>
+          </div>
+          <p class="opt-detail">${item.detail}</p>
+        </div>
+      `).join('');
+
+      // CPU Race
+      const maxT = base.totalMs * 1.04;
+      $('cpu-race-lanes').innerHTML = [base, opt].map((p, idx) => {
+        const waitPct = (p.firstPcmMs / maxT) * 100;
+        return `
+          <div class="race-lane cpu-race-lane" data-idx="${idx}" data-first="${p.firstPcmMs}" data-total="${p.totalMs}">
+            <div class="race-lane-head">
+              <span style="font-weight:600;color:${p.color};">${p.shortName}</span>
+              <span style="font-family:var(--mono);color:#94a3b8;">首包 ${p.firstPcmMs.toFixed(0)}ms · 整句 ${p.totalMs.toFixed(0)}ms (${p.realtimeFactor.toFixed(2)}× 实时)</span>
+            </div>
+            <div class="race-track">
+              <div class="race-wait" id="crw-${idx}" style="width:0%"></div>
+              <div class="race-stream" id="crs-${idx}" style="left:${waitPct.toFixed(2)}%;width:0%;background:${p.color};"></div>
+              <div class="race-cursor" id="crc-${idx}" style="left:0%"></div>
+              <div class="race-tag" style="left:6px;" id="crt-${idx}"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+      $('cpu-race-summary').innerHTML =
+        `纯 CPU 模式下，<strong>SovitsKit</strong> 提前 <span style="color:#34d399;font-family:var(--mono);">${(base.firstPcmMs - opt.firstPcmMs).toFixed(0)} ms</span> 吐出首包，整句提前 <span style="color:#34d399;font-family:var(--mono);">${(base.totalMs - opt.totalMs).toFixed(0)} ms</span> 完工（${opt.realtimeFactor.toFixed(2)}× 实时倍率，边播边算无卡顿）。`;
+      updateRaceVisual('.cpu-race-lane', 'cpu-race-clock', 'crw-', 'crs-', 'crc-', 'crt-', maxT, maxT);
+
+      // CPU Table
+      const row = (label, a, b, cls = 'hl-good') => `<tr><td>${label}</td><td class="mono hl-bad">${a}</td><td class="mono ${cls}">${b}</td></tr>`;
+      $('full-table-cpu').innerHTML = `
+        <thead>
+          <tr><th>纯 CPU 核心指标 (Ryzen 7 9700X · 4 threads)</th><th style="color:${base.color}">${base.shortName}</th><th style="color:${opt.color}">${opt.shortName}</th></tr>
+        </thead>
+        <tbody>
+          ${row('暖首包延迟 TTFA (BF16 / FP32)', `${base.firstPcmMs.toFixed(1)} ms`, `${opt.firstPcmMs.toFixed(1)} ms (FP32: ${opt.firstPcmFp32Ms.toFixed(1)} ms)`)}
+          ${row('整句合成耗时 (5.40s 音频)', `${base.totalMs.toFixed(1)} ms`, `${opt.totalMs.toFixed(1)} ms (-${totalSavedPct}%)`)}
+          ${row('实时倍率 (1 / RTF)', `${base.realtimeFactor.toFixed(2)}× (RTF ${base.rtf.toFixed(3)})`, `${opt.realtimeFactor.toFixed(2)}× (RTF ${opt.rtf.toFixed(3)})`, 'hl-cyan')}
+          ${row('说话人特征提取 (每次暖请求)', `${base.speakerEmbeddingMs.toFixed(1)} ms (${base.speakerEmbeddingCalls} 次)`, `0 ms (跨请求缓存命中)`)}
+          ${row('冷启动到 Ready (startupMs)', `${(base.startupMs/1000).toFixed(2)} s`, `${(opt.startupMs/1000).toFixed(2)} s (-9.5%)`)}
+          ${row('流式打断取消确认 (Cancel ACK)', `${base.cancelAckMs.toFixed(1)} ms`, `${opt.cancelAckMs.toFixed(1)} ms`)}
+          ${row('独立显存占用 (VRAM)', `0 MiB`, `0 MiB（无独显直接运行）`, 'hl-cyan')}
+          ${row('进程常驻内存 (空载 / 暖态 RSS)', `${base.rssLoadedMiB} / ${base.rssWarmMiB} MiB`, `${opt.rssLoadedMiB} / ${opt.rssWarmMiB} MiB`)}
+          ${row('音频波形相关度 (vs 官方 CPU)', `1.000000 (基准)`, `0.99708 (BF16) / 1.000000 (FP32)`)}
+        </tbody>
+      `;
+    }
+
+    function runCpuRace(speedMultiplier) {
+      if (cpuRaceRaf) cancelAnimationFrame(cpuRaceRaf);
+      const maxT = getCpuBase().totalMs * 1.04;
+      const start = performance.now();
+      const step = now => {
+        const simMs = (now - start) * speedMultiplier;
+        updateRaceVisual('.cpu-race-lane', 'cpu-race-clock', 'crw-', 'crs-', 'crc-', 'crt-', simMs, maxT);
+        cpuRaceRaf = simMs < maxT ? requestAnimationFrame(step) : null;
+      };
+      cpuRaceRaf = requestAnimationFrame(step);
+    }
+
+    // ================= AUDIO WAVEFORM RENDERING =================
+    async function drawWaveform(canvas, url, color, fallbackText) {
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width = Math.max(300, canvas.clientWidth * 2);
+      const H = canvas.height = 108;
+      ctx.clearRect(0, 0, W, H);
+      try {
+        if (!url) throw new Error('offline');
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error('no audio');
+        const arr = await resp.arrayBuffer();
+        const view = new Int16Array(arr, 44);
+        const step = Math.max(1, Math.floor(view.length / (W / 2)));
+        ctx.fillStyle = color;
+        for (let x = 0; x < W; x += 2) {
+          const start = Math.floor((x / W) * view.length);
+          let peak = 0;
+          for (let j = 0; j < step && start + j < view.length; j++) {
+            const v = Math.abs(view[start + j]) / 32768;
+            if (v > peak) peak = v;
+          }
+          const h = Math.max(2, peak * (H - 12));
+          ctx.fillRect(x, (H - h) / 2, 1.5, h);
+        }
+      } catch {
+        ctx.fillStyle = '#64748b';
+        ctx.font = '20px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(fallbackText || '通过 node demo/server.mjs 加载本地 WAV', W / 2, H / 2 + 6);
+      }
+    }
+
+    function audioControlHtml(key) {
+      if (serverOnline && audioAvailable[key]) {
+        return `<audio controls preload="none" src="/api/audio/${key}"></audio>`;
+      }
+      if (serverOnline) {
+        return `<div style="font-size:12px;color:var(--text-dim);padding:6px 0;">未检测到本地对比 WAV（Git 仓库不含私有音频，不影响实测指标展示）</div>`;
+      }
+      return `<div style="font-size:12px;color:var(--text-dim);padding:6px 0;">静态快照模式：运行 <code>node demo/server.mjs</code> 启用试听</div>`;
+    }
+
+    function audioUrlAndFallback(key) {
+      if (serverOnline && audioAvailable[key]) return { url: `/api/audio/${key}`, fallback: '' };
+      if (serverOnline) return { url: '', fallback: '未生成本地对比 WAV（仓库不含音频文件）' };
+      return { url: '', fallback: '通过 node demo/server.mjs 加载本地 WAV' };
+    }
+
+    function renderAudioCards() {
+      const anyGpuAudio = DATA.profiles.some(p => audioAvailable[p.audio.key]);
+      const anyCpuAudio = DATA.cpuProfiles.some(p => audioAvailable[p.audio.key]);
+      const noLocalWavMsg = '已连接本地 Demo 服务，未检测到本地对比 WAV（Git 仓库不包含私有或本地生成的音频文件）。上方所有图表与指标均基于同机实测数据，也可在下方实机实验台输入文本实时试听。';
+
+      // GPU audio cards
+      const gpuNote = $('audio-offline-note-gpu');
+      if (!serverOnline) {
+        gpuNote.innerHTML = '当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可启用实机实验台与本地 WAV 试听。';
+        gpuNote.style.display = 'block';
+      } else if (!anyGpuAudio) {
+        gpuNote.textContent = noLocalWavMsg;
+        gpuNote.style.display = 'block';
+      } else {
+        gpuNote.style.display = 'none';
+      }
+      $('audio-grid-gpu').innerHTML = DATA.profiles.map(p => `
+        <div class="audio-card">
+          <h4>
+            <span style="color:${p.color};">${p.shortName}</span>
+            <span style="font-size:11px;color:#94a3b8;font-family:var(--mono);">RMS ${p.audio.rms}</span>
+          </h4>
+          <div class="audio-meta">Log-Mel 余弦 ${p.audio.logMelCosVsBase.toFixed(5)} · ${p.audio.shaMatch}</div>
+          <canvas class="wave" id="wave-${p.audio.key}"></canvas>
+          ${audioControlHtml(p.audio.key)}
+        </div>
+      `).join('');
+
+      // CPU audio cards
+      const cpuNote = $('audio-offline-note-cpu');
+      if (!serverOnline) {
+        cpuNote.innerHTML = '当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可启用实机实验台与本地 CPU WAV 试听。';
+        cpuNote.style.display = 'block';
+      } else if (!anyCpuAudio) {
+        cpuNote.textContent = noLocalWavMsg;
+        cpuNote.style.display = 'block';
+      } else {
+        cpuNote.style.display = 'none';
+      }
+      $('audio-grid-cpu').innerHTML = DATA.cpuProfiles.map(p => `
+        <div class="audio-card">
+          <h4>
+            <span style="color:${p.color};">${p.shortName}</span>
+            <span style="font-size:11px;color:#94a3b8;font-family:var(--mono);">5.40s · 32kHz</span>
+          </h4>
+          <div class="audio-meta">${p.audio.label}</div>
+          <canvas class="wave" id="wave-${p.audio.key}"></canvas>
+          ${audioControlHtml(p.audio.key)}
+        </div>
+      `).join('');
+
+      const allCards = [...DATA.profiles, ...DATA.cpuProfiles];
+      allCards.forEach(p => {
+        const canvas = $(`wave-${p.audio.key}`);
+        const { url, fallback } = audioUrlAndFallback(p.audio.key);
+        drawWaveform(canvas, url, p.color, fallback);
+      });
+    }
+
+    function renderNpmSnippet() {
+      $('npm-code-box').textContent = NPM_SNIPPETS[npmSnippet];
+    }
+
+    function renderGpuView() {
+      renderTabs();
+      renderGpuKpis();
+      renderVramBreakdown();
+      renderSpeedChart();
+      renderPareto();
+      renderJitter();
+      renderRaceStatic();
+      renderGpuTable();
+    }
+
+    function switchEnv(env) {
+      activeEnv = env;
+      document.querySelectorAll('#env-tabs .env-tab').forEach(b => b.classList.toggle('active', b.dataset.env === env));
+      $('view-gpu').classList.toggle('hidden', env !== 'gpu');
+      $('view-cpu').classList.toggle('hidden', env !== 'cpu');
+      renderMeta();
+      if (env === 'cpu') {
+        renderCpuView();
+        // Redraw CPU waveforms once visible so canvas clientWidth is non-zero
+        requestAnimationFrame(() => {
+          DATA.cpuProfiles.forEach(p => {
+            const { url, fallback } = audioUrlAndFallback(p.audio.key);
+            drawWaveform($(`wave-${p.audio.key}`), url, p.color, fallback);
+          });
+        });
+      } else {
+        renderGpuView();
+        requestAnimationFrame(() => {
+          DATA.profiles.forEach(p => {
+            const { url, fallback } = audioUrlAndFallback(p.audio.key);
+            drawWaveform($(`wave-${p.audio.key}`), url, p.color, fallback);
+          });
+        });
+      }
+    }
+
+    window.__selectProfile = id => {
+      if (id === 'official_cuda') return;
+      selectedId = id;
+      renderGpuView();
+    };
+
+    $('env-tabs').addEventListener('click', e => {
+      const btn = e.target.closest('.env-tab');
+      if (btn) switchEnv(btn.dataset.env);
+    });
+
+    $('speed-tabs').addEventListener('click', e => {
+      const btn = e.target.closest('.mini-tab');
+      if (!btn) return;
+      document.querySelectorAll('#speed-tabs .mini-tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      speedTab = btn.dataset.metric;
+      renderSpeedChart();
+    });
+
+    $('npm-tabs').addEventListener('click', e => {
+      const btn = e.target.closest('.mini-tab');
+      if (!btn) return;
+      document.querySelectorAll('#npm-tabs .mini-tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      npmSnippet = btn.dataset.snippet;
+      renderNpmSnippet();
+    });
+
+    $('btn-copy-snippet').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(NPM_SNIPPETS[npmSnippet]);
+        $('btn-copy-snippet').textContent = '已复制 ✓';
+        setTimeout(() => { $('btn-copy-snippet').textContent = '复制代码'; }, 1400);
+      } catch {}
+    };
+
+    $('btn-race').onclick = () => runGpuRace(1);
+    $('btn-race-slow').onclick = () => runGpuRace(0.25);
+    $('btn-cpu-race').onclick = () => runCpuRace(1);
+    $('btn-cpu-race-fast').onclick = () => runCpuRace(2);
+
+    // ================= Live Server Polling & WebAudio PCM Streaming =================
+    let audioCtx = null;
+    let nextPlayTime = 0;
+
+    function playPcmBase64(b64, sampleRate) {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const bin = atob(b64);
+      const len = bin.length / 2;
+      const f32 = new Float32Array(len);
+      for (let i = 0; i < len; i++) {
+        const lo = bin.charCodeAt(i * 2);
+        const hi = bin.charCodeAt(i * 2 + 1);
+        let val = (hi << 8) | lo;
+        if (val >= 0x8000) val -= 0x10000;
+        f32[i] = val / 32768;
+      }
+      const buf = audioCtx.createBuffer(1, len, sampleRate);
+      buf.getChannelData(0).set(f32);
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      if (nextPlayTime < now + 0.015) nextPlayTime = now + 0.015;
+      src.start(nextPlayTime);
+      nextPlayTime += buf.duration;
+    }
+
+    async function pollGpu() {
+      try {
+        const resp = await fetch('/api/gpu');
+        if (!resp.ok) throw new Error('offline');
+        const g = await resp.json();
+        const wasOffline = !serverOnline;
+        serverOnline = true;
+        audioAvailable = g.audioAvailable || {};
+        liveCapabilities = g.liveCapabilities || { ready: Boolean(g.liveCapable), hasConfig: Boolean(g.liveCapable), hasDist: Boolean(g.liveCapable), hasTrtGpt: false, hasTrtSovits: false };
+        const audioSig = JSON.stringify(audioAvailable);
+        if (wasOffline || audioSig !== lastAudioSig) {
+          lastAudioSig = audioSig;
+          renderAudioCards();
+        }
+
+        const liveNote = $('live-offline-note');
+        if (!liveCapabilities.ready) {
+          const steps = [];
+          if (!liveCapabilities.hasDist) steps.push('<code>npm run build</code> 编译 <code>dist/index.js</code>');
+          if (!liveCapabilities.hasConfig) steps.push('<code>npx sovitskit init</code> 生成并配置 <code>sovitskit.local.json</code>（或设置环境变量 <code>SOVITSKIT_DEMO_CONFIG</code>）');
+          liveNote.innerHTML = `本地 Demo 服务已连接，启用实机实验台前请先完成：${steps.join('，并运行 ')}。上方静态实测数据与对比图表可直接浏览。`;
+          liveNote.style.display = 'block';
+        } else if (!liveCapabilities.hasTrtGpt || !liveCapabilities.hasTrtSovits) {
+          liveNote.innerHTML = '提示：当前本地配置未检测到已构建的 TensorRT 引擎（<code>transformer.plan</code> / <code>flow_decoder.plan</code>）。可直接体验<strong>纯 CPU 模式</strong>或<strong>对照组 PyTorch CUDA</strong>；如需体验 GPU 档位 A/B，请先运行 <code>npx sovitskit prepare-trt-gpt</code> 与 <code>prepare-trt-sovits</code>。';
+          liveNote.style.display = 'block';
+        } else {
+          liveNote.style.display = 'none';
+        }
+
+        const dot = $('gpu-dot');
+        dot.className = 'dot ' + (g.live?.busy ? 'busy' : 'ok');
+        if (g.available) {
+          const deltaTxt = g.live?.deltaMiB != null ? ` (本服务 +${g.live.deltaMiB} MiB)` : '';
+          $('gpu-status-text').textContent =
+            `${g.name} · 显存 ${g.usedMiB}/${g.totalMiB} MiB${deltaTxt} · 利用率 ${g.utilPct}% · ${g.tempC}°C`;
+        } else if (g.host) {
+          $('gpu-status-text').textContent =
+            `纯 CPU 主机已连接 · ${g.host.cpuModel} (${g.host.cpuCores} threads · ${g.host.totalMemGiB} GiB RAM)`;
+        } else {
+          $('gpu-status-text').textContent = '本地服务已连接';
+        }
+        const active = g.live?.active;
+        const busy = g.live?.busy;
+        $('btn-live-start').disabled = !liveCapabilities.ready || Boolean(g.live?.starting);
+        $('btn-live-stop').disabled = !active;
+        $('btn-live-synth').disabled = !active || busy;
+        $('btn-live-cancel').disabled = !busy;
+        $('live-badge').textContent = active
+          ? `已加载：${g.live.mode} · 显存增量 ${g.live.deltaMiB != null ? '+' + g.live.deltaMiB + ' MiB' : '0 MiB'}`
+          : (g.live?.starting ? '正在加载引擎…' : (liveCapabilities.ready ? '未加载引擎（当前 0 显存占用）' : '待配置本地运行时（仅静态展示）'));
+      } catch {
+        serverOnline = false;
+        $('live-offline-note').innerHTML = '请先在项目根目录运行 <code>node demo/server.mjs</code>，然后打开 <code>http://127.0.0.1:9890</code> 启用实机流式合成与实时硬件监控。';
+        $('live-offline-note').style.display = 'block';
+        $('btn-live-start').disabled = true;
+      }
+    }
+
+    $('btn-live-start').onclick = async () => {
+      if (!serverOnline) return;
+      const mode = $('live-mode-select').value;
+      $('btn-live-start').disabled = true;
+      $('live-log').textContent = `正在启动 ${mode} 引擎（首次约 5–8s）…`;
+      try {
+        const resp = await fetch('/api/live/start', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ mode }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || '启动失败');
+        const vramTxt = data.loadedDeltaMiB != null ? `+${data.loadedDeltaMiB} MiB` : '0 MiB (CPU)';
+        $('live-log').textContent = `✓ 已就绪 (${data.mode}) · 启动耗时 ${(data.startupMs / 1000).toFixed(2)}s · 空载显存增量 ${vramTxt}`;
+        $('lv-vram').textContent = vramTxt;
+        await pollGpu();
+      } catch (err) {
+        $('live-log').textContent = `✗ 启动失败：${err.message}`;
+      } finally {
+        $('btn-live-start').disabled = false;
+      }
+    };
+
+    $('btn-live-stop').onclick = async () => {
+      await fetch('/api/live/stop', { method: 'POST' });
+      $('live-log').textContent = '已关闭引擎并释放资源。';
+      $('lv-vram').textContent = '0 MiB';
+      await pollGpu();
+    };
+
+    $('btn-live-cancel').onclick = async () => {
+      const t0 = performance.now();
+      const resp = await fetch('/api/live/cancel', { method: 'POST' });
+      const data = await resp.json();
+      $('live-log').textContent = data.cancelled
+        ? `■ 已发送取消指令（ACK ${(performance.now() - t0).toFixed(1)} ms）`
+        : '当前无进行中的合成请求。';
+    };
+
+    $('btn-live-synth').onclick = async () => {
+      const text = $('live-text').value.trim();
+      if (!text) return;
+      nextPlayTime = 0;
+      $('btn-live-synth').disabled = true;
+      $('btn-live-cancel').disabled = false;
+      $('lv-first').textContent = '…';
+      $('lv-total').textContent = '…';
+      $('live-log').textContent = '正在流式合成中…';
+
+      try {
+        const resp = await fetch('/api/live/synthesize', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text, seed: 9001 }),
+        });
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        let firstChunkMs = null;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line) continue;
+            const msg = JSON.parse(line);
+            if (msg.type === 'chunk') {
+              if (firstChunkMs === null) {
+                firstChunkMs = msg.atMs;
+                $('lv-first').textContent = `${msg.atMs.toFixed(1)} ms`;
+                $('live-log').textContent = `♪ 首包到达 (${msg.atMs.toFixed(1)} ms) · 正在流式播放…`;
+              }
+              playPcmBase64(msg.pcmBase64, msg.sampleRate);
+            } else if (msg.type === 'done') {
+              const m = msg.metrics;
+              $('lv-first').textContent = `${m.requestToFirstPcmMs.toFixed(1)} ms`;
+              $('lv-total').textContent = `${m.totalMs.toFixed(1)} ms`;
+              $('lv-rtf').textContent = `${m.rtf.toFixed(4)} (${(1 / m.rtf).toFixed(1)}×)`;
+              $('lv-torch').textContent = m.torchReservedBytes ? `${(m.torchReservedBytes / 1048576).toFixed(0)} MiB` : '0 MiB (CPU)';
+              $('lv-vram').textContent = msg.deltaMiB != null ? `+${msg.deltaMiB} MiB` : '0 MiB';
+              $('live-log').textContent =
+                `✓ 合成完成 · 音频 ${m.audioSeconds.toFixed(2)}s · ${m.chunks} 分片 · 首包 ${m.requestToFirstPcmMs.toFixed(1)} ms · 整句 ${m.totalMs.toFixed(1)} ms`;
+            } else if (msg.type === 'error') {
+              $('live-log').textContent = msg.cancelled ? '■ 请求已被用户打断取消。' : `✗ 错误：${msg.message}`;
+            }
+          }
+        }
+      } catch (err) {
+        $('live-log').textContent = `✗ 请求异常：${err.message}`;
+      } finally {
+        await pollGpu();
+      }
+    };
+
+    // Bootstrap
+    (async () => {
+      try {
+        const resp = await fetch('/data.json');
+        if (resp.ok) DATA = await resp.json();
+      } catch {}
+      renderMeta();
+      renderGpuView();
+      renderCpuView();
+      renderNpmSnippet();
+      renderAudioCards();
+      await pollGpu();
+      setInterval(pollGpu, 2500);
+    })();
+  </script>
+</body>
+</html>

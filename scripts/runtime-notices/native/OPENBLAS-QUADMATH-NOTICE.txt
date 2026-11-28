@@ -1,0 +1,28 @@
+NumPy 1.26.4 OpenBLAS / libquadmath notice
+
+The independently replaceable Windows x64 ILP64 OpenBLAS library installed
+in python/Lib/site-packages/numpy.libs includes GCC libquadmath code.
+
+GCC Quad-Precision Math Library
+Copyright (C) 2010-2019 Free Software Foundation, Inc.
+Written by Francois-Xavier Coudert <fxcoudert@gcc.gnu.org>
+
+This library is free software under LGPL version 2.1 or, at your option,
+any later version. Preserve the installed NumPy LICENSE.txt and LGPL-2.1.txt.
+The GCC Runtime Library Exception for separate GCC runtime components does
+not change libquadmath's license.
+
+Corresponding libquadmath, OpenBLAS and build/patch sources are supplied as
+source companions beside the runtime ZIPs. See OPENBLAS-QUADMATH-REBUILD.txt
+and openblas-source-records.json in that download. You may modify these
+LGPL portions and replace the entire compatible OpenBLAS DLL; its filename
+is fixed by NumPy's import table, not a prohibition on replacement.
+No global restriction on modification or reverse engineering for debugging
+these modifications applies to this LGPL-covered component.
+
+Source and patches:
+https://gcc.gnu.org/releases.html
+https://ftp.gnu.org/gnu/gcc/gcc-10.3.0/gcc-10.3.0.tar.xz
+https://github.com/OpenMathLib/OpenBLAS/tree/c2f4bdbbb43a1d20a7342f40122e18e573ce436a
+https://github.com/MacPython/openblas-libs/tree/1949e84a97655ed586a2cb4b469e98efec8651c0
+https://github.com/r-windows/rtools-ucrt/tree/c5344cc8c7e310ee4eee513b2381af2e75d65cb9

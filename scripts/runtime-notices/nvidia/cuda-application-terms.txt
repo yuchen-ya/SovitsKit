@@ -1,0 +1,23 @@
+NVIDIA components in the SovitsKit Windows CUDA runtime
+
+The CUDA and cuDNN libraries in this runtime are provided for use by the
+SovitsKit inference application on compatible NVIDIA hardware. Review the
+following agreements, supplements and notices before obtaining or using the
+CUDA edition. The license grants, restrictions, intellectual property
+protections and redistribution conditions in those agreements apply to
+their respective NVIDIA components.
+
+CUDA Toolkit 12.8.1
+https://docs.nvidia.com/cuda/archive/12.8.1/eula/index.html
+Local copy: cuda-12.8.1-EULA.txt
+
+cuDNN 9.10.2.21
+https://docs.nvidia.com/deeplearning/cudnn/backend/v9.10.2/reference/eula.html
+Local copy: cudnn-9.10.2.21-LICENSE.txt
+Third-party notices: cudnn-9.10.2-Acknowledgements.txt
+
+Developers integrating the application may call its SDK, CLI or local HTTP
+interface. Redistributing NVIDIA components as part of another product
+requires a distribution basis and terms consistent with the applicable
+NVIDIA agreements. Preserve the NVIDIA and third-party notices. Other
+components of SovitsKit retain the rights granted by their own licenses.

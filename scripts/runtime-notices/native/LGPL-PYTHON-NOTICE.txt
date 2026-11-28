@@ -1,0 +1,24 @@
+This Windows runtime includes these independently licensed, unmodified Python libraries:
+
+- chardet 5.2.0: LGPL version 2 or later; Mark Pilgrim, Daniel Blanchard,
+  Ian Cordasco and contributors. Source: https://pypi.org/project/chardet/5.2.0/
+- frozendict 2.4.7: LGPL version 3; Marco Sulla and contributors.
+  Source: https://pypi.org/project/frozendict/2.4.7/
+- autocommand 2.2.2, vendored by setuptools: LGPL version 3;
+  Nathan West and contributors. Source: https://pypi.org/project/autocommand/2.2.2/
+
+Their source Python modules and original license files are installed under
+python/Lib/site-packages (autocommand under setuptools/_vendor).
+The audited runtime contains no compiled frozendict extension.
+The original source distributions are provided separately as release source
+companions. See the accompanying source-records and notice-sources records.
+
+You retain the rights granted by the applicable LGPL, including modification
+and replacement of these libraries, and reverse engineering for debugging
+modifications to the LGPL-covered portions. No general product restriction
+is intended to remove those rights. The libraries are imported from ordinary
+source files and can be replaced with interface-compatible modified versions.
+Retain the applicable notices and source when you redistribute them.
+
+The complete LGPL texts are retained alongside these notices; GPL-3.0.txt
+supplies the underlying GPL terms incorporated by LGPL version 3.

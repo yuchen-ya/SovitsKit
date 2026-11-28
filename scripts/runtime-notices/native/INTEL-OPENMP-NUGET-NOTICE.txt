@@ -1,0 +1,30 @@
+Intel OpenMP Runtime Library — official NuGet source
+
+Source package: intelopenmp.redist.win 2025.3.0.640
+Publisher/owner: Intel Corporation / Intel
+Copyright Intel Corporation.
+Gallery: https://www.nuget.org/packages/intelopenmp.redist.win/2025.3.0.640
+Download: https://api.nuget.org/v3-flatcontainer/intelopenmp.redist.win/2025.3.0.640/intelopenmp.redist.win.2025.3.0.640.nupkg
+Package SHA256: a4212c4aec3e528864d56d8b0c87103cd5c21a888d1985124909a1f85624a449
+
+Included unmodified binary entries:
+runtimes/win-x64/native/libiomp5md.dll
+  SHA256: 982233366b0afcda1e0f55a0b134097e35b779613f54ddb69e685e6cd06b755f
+runtimes/win-x64/native/libiompstubs5md.dll
+  SHA256: 554014b3600c40fa515755edbb77662a196aa9460f3ecaeb1f2b84f946e3ad7e
+
+The package's license.txt is Intel Simplified Software License, Version
+October 2022. Retain its exact text and the package's
+share/doc/compiler/licensing/openmp/third-party-programs.txt.
+The .nuspec explicitly points to license.txt; the included MSBuild .targets
+copies the package's x64 native payload into application output.
+
+This direct grant permits unmodified binary redistribution with the stated
+conditions. It has no Developer Tools EULA definition requiring a separate
+redist.txt. The PyPI wheel's separate Developer Tools EULA is not used as the
+license source for these newly sourced, unmodified NuGet DLLs.
+
+The Intel component's applicable restrictions apply only to that component;
+they do not remove rights granted by licenses for other bundled components,
+including reverse engineering for debugging LGPL-library modifications.
+No license is accepted on behalf of the publisher by this source notice.

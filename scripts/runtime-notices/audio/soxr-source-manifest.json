@@ -1,0 +1,48 @@
+{
+  "description": "Corresponding sources for SovitsKit SoXR 1.0.0 rebuild; no source patch",
+  "sources": [
+    {
+      "name": "soxr",
+      "version": "1.0.0",
+      "file": "soxr-1.0.0.tar.gz",
+      "sha256": "e07ee6c1d659bc6957034f4800c60cb8b98de798823e34d2a2bba1caa85a4509",
+      "url": "https://files.pythonhosted.org/packages/42/7e/f4b461944662ad75036df65277d6130f9411002bfb79e9df7dff40a31db9/soxr-1.0.0.tar.gz",
+      "verification": "matches official PyPI release JSON SHA-256"
+    },
+    {
+      "name": "nanobind",
+      "version": "2.9.2",
+      "file": "nanobind-2.9.2.tar.gz",
+      "sha256": "e7608472de99d375759814cab3e2c94aba3f9ec80e62cfef8ced495ca5c27d6e",
+      "url": "https://files.pythonhosted.org/packages/d1/48/edccb2ec318dee2f979765ca8e565e867569522bb55ad384d57b01c3da03/nanobind-2.9.2.tar.gz",
+      "verification": "matches official PyPI release JSON SHA-256"
+    }
+  ],
+  "libsoxr": "0.1.3-14-ga66f3ee, supplied in soxr sdist",
+  "binding_source_verification": "All 76 installed nanobind C++/header build inputs byte-match the supplied source archive",
+  "build_requirements": {
+    "pip": "24.0",
+    "scikit-build-core": "0.11.6",
+    "setuptools": "80.9.0",
+    "setuptools-scm": "9.2.0",
+    "packaging": "25.0",
+    "pathspec": "0.12.1",
+    "typing-extensions": "4.15.0"
+  },
+  "toolchain": {
+    "compiler": "MSVC 19.51.36256.0",
+    "Windows SDK": "10.0.26100.0",
+    "CMake": "3.31.10",
+    "Ninja": "1.13.1",
+    "configuration": "Release cp311 x64"
+  },
+  "outputs": {
+    "pyd_sha256": "91da8ffc476dd5b8533bab3c06636e368ca7fb47b7bd235243ca668ce84e8a2e",
+    "wheel_sha256": "e4129358539c965cd1e53f13479d7397c6ef9bb7ee57d5a67d868ccf6a208e36"
+  },
+  "tests": {
+    "upstream_test_resample": "195 passed",
+    "independent": "see soxr-rebuild-validation.json",
+    "reference_wheel_pyd_sha256": "fe8a130d41433e7c96767bf7e20b7237a1401b0448c66ec27566abbbf38458f2"
+  }
+}

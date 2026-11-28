@@ -1,0 +1,67 @@
+[
+  {
+    "file": "jieba-0.42.1-MIT.txt",
+    "url": "https://raw.githubusercontent.com/fxsjy/jieba/v0.42.1/LICENSE",
+    "sha256": "18ba0984839f85853b29fadaf992f7dba8fd0ca0fbeae34de2b8735222dc7a37"
+  },
+  {
+    "file": "jieba_fast-MIT.txt",
+    "url": "https://raw.githubusercontent.com/deepcs233/jieba_fast/master/LICENSE",
+    "sha256": "18ba0984839f85853b29fadaf992f7dba8fd0ca0fbeae34de2b8735222dc7a37"
+  },
+  {
+    "file": "SWIG-3.0.12-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/swig/swig/rel-3.0.12/LICENSE",
+    "sha256": "f53abaeed775018d519a1b9615f0ca17894772bd9ca21c2a156bf340ac41c13e"
+  },
+  {
+    "file": "SWIG-3.0.12-COPYRIGHT.txt",
+    "url": "https://raw.githubusercontent.com/swig/swig/rel-3.0.12/COPYRIGHT",
+    "sha256": "89ac0dd78b92082c6cbc4c7075d12aa105cdca721b794b9a8b58ba6b71c9c372"
+  },
+  {
+    "file": "cmudict-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/cmusphinx/cmudict/master/LICENSE",
+    "sha256": "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a"
+  },
+  {
+    "file": "GPL-3.0.txt",
+    "url": "https://www.gnu.org/licenses/gpl-3.0.txt",
+    "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  {
+    "file": "Apache-2.0.txt",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+    "file": "intel_cmplr_lib_ur-2025.3.0-py2.py3-none-win_amd64-LICENSE.txt",
+    "sourceWheel": "intel_cmplr_lib_ur-2025.3.0-py2.py3-none-win_amd64.whl",
+    "entry": "intel_cmplr_lib_ur-2025.3.0.dist-info/LICENSE.txt"
+  },
+  {
+    "file": "intel_openmp-2025.3.0-py2.py3-none-win_amd64-third-party-programs.txt",
+    "sourceWheel": "intel_openmp-2025.3.0-py2.py3-none-win_amd64.whl",
+    "entry": "intel_openmp-2025.3.0.data/data/share/doc/compiler/licensing/openmp/third-party-programs.txt"
+  },
+  {
+    "file": "intel_openmp-2025.3.0-py2.py3-none-win_amd64-LICENSE.txt",
+    "sourceWheel": "intel_openmp-2025.3.0-py2.py3-none-win_amd64.whl",
+    "entry": "intel_openmp-2025.3.0.dist-info/LICENSE.txt"
+  },
+  {
+    "file": "frozendict-2.4.7-LICENSE.txt",
+    "sourceArchive": "frozendict-2.4.7.tar.gz",
+    "entry": "frozendict-2.4.7/LICENSE.txt"
+  },
+  {
+    "file": "chardet-5.2.0-LICENSE.txt",
+    "sourceArchive": "chardet-5.2.0.tar.gz",
+    "entry": "chardet-5.2.0/LICENSE"
+  },
+  {
+    "file": "autocommand-2.2.2.tar.gz",
+    "url": "https://files.pythonhosted.org/packages/5b/18/774bddb96bc0dc0a2b8ac2d2a0e686639744378883da0fc3b96a54192d7a/autocommand-2.2.2.tar.gz",
+    "sha256": "878de9423c5596491167225c2a455043c3130fb5b7286ac83443d45e74955f34"
+  }
+]

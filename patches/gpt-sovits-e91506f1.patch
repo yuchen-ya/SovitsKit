@@ -1,0 +1,2029 @@
+--- a/GPT_SoVITS/AR/models/t2s_model.py
++++ b/GPT_SoVITS/AR/models/t2s_model.py
+@@ -70,7 +70,6 @@
+     return attn_weight @ value
+ 
+ 
+-@torch.jit.script
+ class T2SMLP:
+     def __init__(self, w1, b1, w2, b2):
+         self.w1 = w1
+@@ -84,7 +83,6 @@
+         return x
+ 
+ 
+-@torch.jit.script
+ class T2SBlock:
+     def __init__(
+         self,
+@@ -118,7 +116,6 @@
+ 
+         self.false = torch.tensor(False, dtype=torch.bool)
+ 
+-    @torch.jit.ignore
+     def to_mask(
+         self,
+         x: torch.Tensor,
+@@ -173,6 +170,57 @@
+         )
+         return x, k_cache, v_cache
+ 
++    def decode_next_token_inplace(
++        self,
++        x: torch.Tensor,
++        k_buf: torch.Tensor,
++        v_buf: torch.Tensor,
++        cur_len: int,
++        attn_mask: Optional[torch.Tensor] = None,
++        torch_sdpa: bool = True,
++    ):
++        q, k, v = F.linear(x, self.qkv_w, self.qkv_b).chunk(3, dim=-1)
++
++        batch_size = q.shape[0]
++        q_len = q.shape[1]
++        new_len = cur_len + q_len
++
++        k_buf[:, cur_len:new_len, :].copy_(k)
++        v_buf[:, cur_len:new_len, :].copy_(v)
++
++        k_cache = k_buf[:, :new_len, :]
++        v_cache = v_buf[:, :new_len, :]
++
++        q = q.view(batch_size, q_len, self.num_heads, -1).transpose(1, 2)
++        k_att = k_cache.view(batch_size, new_len, self.num_heads, -1).transpose(1, 2)
++        v_att = v_cache.view(batch_size, new_len, self.num_heads, -1).transpose(1, 2)
++
++        if torch_sdpa:
++            attn = F.scaled_dot_product_attention(q, k_att, v_att, (~attn_mask) if attn_mask is not None else None)
++        else:
++            attn = scaled_dot_product_attention(q, k_att, v_att, attn_mask)
++
++        attn = attn.transpose(1, 2).reshape(batch_size, q_len, -1)
++        attn = F.linear(attn, self.out_w, self.out_b)
++
++        x = x + attn
++        x = F.layer_norm(
++            x,
++            [self.hidden_dim],
++            self.norm_w1,
++            self.norm_b1,
++            self.norm_eps1,
++        )
++        x = x + self.mlp.forward(x)
++        x = F.layer_norm(
++            x,
++            [self.hidden_dim],
++            self.norm_w2,
++            self.norm_b2,
++            self.norm_eps2,
++        )
++        return x, k_cache, v_cache
++
+     def decode_next_token(
+         self,
+         x: torch.Tensor,
+@@ -221,11 +269,42 @@
+         return x, k_cache, v_cache
+ 
+ 
+-@torch.jit.script
+ class T2STransformer:
+     def __init__(self, num_blocks: int, blocks: List[T2SBlock]):
+         self.num_blocks: int = num_blocks
+         self.blocks = blocks
++        self._kv_k_buf: Optional[torch.Tensor] = None
++        self._kv_v_buf: Optional[torch.Tensor] = None
++
++    def _ensure_kv_buffers(
++        self,
++        bsz: int,
++        needed_len: int,
++        hidden_dim: int,
++        device: torch.device,
++        dtype: torch.dtype,
++        copy_cur_len: int = 0,
++    ):
++        buf = self._kv_k_buf
++        if (
++            buf is not None
++            and buf.shape[0] == self.num_blocks
++            and buf.shape[1] == bsz
++            and buf.shape[2] >= needed_len
++            and buf.shape[3] == hidden_dim
++            and buf.device == device
++            and buf.dtype == dtype
++        ):
++            return
++        old_cap = buf.shape[2] if buf is not None else 0
++        new_cap = max(old_cap * 2, needed_len + 256) if old_cap > 0 and copy_cur_len > 0 else max(needed_len + 512, 1024)
++        new_k = torch.empty((self.num_blocks, bsz, new_cap, hidden_dim), device=device, dtype=dtype)
++        new_v = torch.empty((self.num_blocks, bsz, new_cap, hidden_dim), device=device, dtype=dtype)
++        if copy_cur_len > 0 and buf is not None:
++            new_k[:, :, :copy_cur_len, :].copy_(self._kv_k_buf[:, :, :copy_cur_len, :])
++            new_v[:, :, :copy_cur_len, :].copy_(self._kv_v_buf[:, :, :copy_cur_len, :])
++        self._kv_k_buf = new_k
++        self._kv_v_buf = new_v
+ 
+     def process_prompt(
+         self,
+@@ -234,12 +313,16 @@
+         padding_mask: Optional[torch.Tensor] = None,
+         torch_sdpa: bool = True,
+     ):
++        bsz, src_len, hidden_dim = x.shape
++        self._ensure_kv_buffers(bsz, src_len + 1, hidden_dim, x.device, x.dtype)
+         k_cache: List[torch.Tensor] = []
+         v_cache: List[torch.Tensor] = []
+         for i in range(self.num_blocks):
+             x, k_cache_, v_cache_ = self.blocks[i].process_prompt(x, attn_mask, padding_mask, torch_sdpa)
+-            k_cache.append(k_cache_)
+-            v_cache.append(v_cache_)
++            self._kv_k_buf[i, :, :src_len, :].copy_(k_cache_)
++            self._kv_v_buf[i, :, :src_len, :].copy_(v_cache_)
++            k_cache.append(self._kv_k_buf[i, :, :src_len, :])
++            v_cache.append(self._kv_v_buf[i, :, :src_len, :])
+         return x, k_cache, v_cache
+ 
+     def decode_next_token(
+@@ -250,6 +333,34 @@
+         attn_mask: torch.Tensor = None,
+         torch_sdpa: bool = True,
+     ):
++        if len(k_cache) == self.num_blocks and self.num_blocks > 0 and k_cache[0].ndim == 3:
++            bsz, q_len, hidden_dim = x.shape
++            cur_len = k_cache[0].shape[1]
++            new_len = cur_len + q_len
++            is_own_buf = (
++                self._kv_k_buf is not None
++                and self._kv_v_buf is not None
++                and self._kv_k_buf.shape[1] == bsz
++                and self._kv_k_buf.shape[3] == hidden_dim
++                and self._kv_k_buf.device == x.device
++                and self._kv_k_buf.dtype == x.dtype
++                and k_cache[0].data_ptr() == self._kv_k_buf[0].data_ptr()
++                and v_cache[0].data_ptr() == self._kv_v_buf[0].data_ptr()
++            )
++            if not is_own_buf:
++                self._ensure_kv_buffers(bsz, new_len, hidden_dim, x.device, x.dtype)
++                for i in range(self.num_blocks):
++                    self._kv_k_buf[i, :, :cur_len, :].copy_(k_cache[i])
++                    self._kv_v_buf[i, :, :cur_len, :].copy_(v_cache[i])
++            elif new_len > self._kv_k_buf.shape[2]:
++                self._ensure_kv_buffers(bsz, new_len, hidden_dim, x.device, x.dtype, copy_cur_len=cur_len)
++
++            for i in range(self.num_blocks):
++                x, k_cache[i], v_cache[i] = self.blocks[i].decode_next_token_inplace(
++                    x, self._kv_k_buf[i], self._kv_v_buf[i], cur_len, attn_mask, torch_sdpa
++                )
++            return x, k_cache, v_cache
++
+         for i in range(self.num_blocks):
+             x, k_cache[i], v_cache[i] = self.blocks[i].decode_next_token(
+                 x, k_cache[i], v_cache[i], attn_mask, torch_sdpa
+@@ -831,7 +942,7 @@
+         mute_emb_sim_matrix = kwargs.get("mute_emb_sim_matrix", None)
+         chunk_split_thershold = kwargs.get("chunk_split_thershold", 0.3)
+         check_token_num = 2
+-
++        check_cancel = getattr(self, "_check_cancel", None)
+ 
+         x = self.ar_text_embedding(x)
+         x = x + self.bert_proj(bert_feature.transpose(1, 2))
+@@ -843,7 +954,6 @@
+         x_len = x.shape[1]
+         x_attn_mask = torch.zeros((x_len, x_len), dtype=torch.bool)
+         stop = False
+-        # print(1111111,self.num_layers)
+ 
+         k_cache = None
+         v_cache = None
+@@ -861,7 +971,6 @@
+             prefix_len = 0
+             y_pos = None
+             xy_pos = x
+-            y = torch.zeros(x.shape[0], 0, dtype=torch.int, device=x.device)
+             ref_free = True
+ 
+         bsz = x.shape[0]
+@@ -884,82 +993,219 @@
+             .to(device=x.device, dtype=torch.bool)
+         )
+ 
++        max_steps = 1500
++        y_buf = torch.empty((bsz, prefix_len + max_steps), dtype=torch.int64, device=x.device)
++        if y is not None and prefix_len > 0:
++            y_buf[:, :prefix_len].copy_(y)
++        y_cur_len = prefix_len
++
++        max_pe_len = y_len + max_steps
++        if self.ar_audio_position.pe is None or self.ar_audio_position.pe.size(1) < max_pe_len:
++            self.ar_audio_position.extend_pe(torch.empty((1, max_pe_len), device=x.device, dtype=x.dtype))
++        elif self.ar_audio_position.pe.device != x.device or self.ar_audio_position.pe.dtype != x.dtype:
++            self.ar_audio_position.pe = self.ar_audio_position.pe.to(device=x.device, dtype=x.dtype)
++        pe_scaled = self.ar_audio_position.alpha * self.ar_audio_position.pe[:, y_len:max_pe_len]
++        if pe_scaled.dtype != x.dtype or pe_scaled.device != x.device:
++            pe_scaled = pe_scaled.to(dtype=x.dtype, device=x.device)
++        x_scale = self.ar_audio_position.x_scale
++        use_x_scale = x_scale != 1.0
++
++        sync_batch_k = 4
++        eos_buf = torch.empty((sync_batch_k,), dtype=torch.bool, device=x.device)
++        split_status = torch.empty((2,), dtype=torch.int64, device=x.device)
++        zero_i64 = torch.zeros((), dtype=torch.int64, device=x.device)
++        mute_threshold_len = chunk_length + check_token_num
++        mute_clamp_max = (
++            mute_emb_sim_matrix.size(0) - 1
++            if mute_emb_sim_matrix is not None and mute_emb_sim_matrix.size(0) <= self.EOS
++            else None
++        )
++
+         token_counter = 0
+         curr_ptr = prefix_len
+-        for idx in tqdm(range(1500)):
+-            token_counter+=1
+-            if xy_attn_mask is not None:
+-                xy_dec, k_cache, v_cache = self.t2s_transformer.process_prompt(xy_pos, xy_attn_mask, None)
++        idx = 0
++        last_idx = 0
++
++        while idx < max_steps:
++            need_mute_check = (
++                streaming_mode
++                and (mute_emb_sim_matrix is not None)
++                and (token_counter + 1 >= mute_threshold_len)
++            )
++
++            if need_mute_check:
++                if check_cancel is not None:
++                    check_cancel()
++                if xy_attn_mask is not None:
++                    xy_dec, k_cache, v_cache = self.t2s_transformer.process_prompt(xy_pos, xy_attn_mask, None)
++                    xy_attn_mask = None
++                else:
++                    xy_dec, k_cache, v_cache = self.t2s_transformer.decode_next_token(xy_pos, k_cache, v_cache)
++
++                logits = self.ar_predict_layer(xy_dec[:, -1])
++                if idx < 11:
++                    logits = logits[:, :-1]
++
++                samples = sample(
++                    logits,
++                    y_buf[:, :y_cur_len],
++                    top_k=top_k,
++                    top_p=top_p,
++                    repetition_penalty=repetition_penalty,
++                    temperature=temperature,
++                )[0]
++                y_buf[:, y_cur_len : y_cur_len + 1].copy_(samples)
++                y_cur_len += 1
++                token_counter += 1
++                last_idx = idx
++
++                hit_early_stop = (
++                    (early_stop_num != -1 and (y_cur_len - prefix_len) > early_stop_num)
++                    or idx == max_steps - 1
++                )
++                is_eos_t = ((logits.argmax(dim=-1)[0] == self.EOS) | (samples[0, 0] == self.EOS)) if idx >= 11 else None
++
++                if hit_early_stop:
++                    if is_eos_t is not None and bool(is_eos_t.item()):
++                        y_cur_len -= 1
++                        token_counter -= 1
++                    stop = True
++                else:
++                    tok_slice = y_buf[0, curr_ptr:y_cur_len]
++                    if mute_clamp_max is not None:
++                        tok_slice = tok_slice.clamp_max(mute_clamp_max)
++                    score = mute_emb_sim_matrix[tok_slice] - chunk_split_thershold
++                    score.masked_fill_(score < 0, -1.0)
++                    score[:-1] = score[:-1] + score[1:]
++                    argmax_idx = score.argmax()
++                    can_split = (score[argmax_idx] >= 0) & ((argmax_idx + 1) >= chunk_length)
++                    split_adv_t = torch.where(can_split, argmax_idx + 1, zero_i64)
++                    split_status[0] = is_eos_t.to(torch.int64) if is_eos_t is not None else zero_i64
++                    split_status[1] = split_adv_t
++                    is_eos_val, split_adv_val = split_status.tolist()
++                    if is_eos_val:
++                        y_cur_len -= 1
++                        token_counter -= 1
++                        stop = True
++                    elif split_adv_val > 0:
++                        yield y_buf[:, curr_ptr:y_cur_len].clone(), False
++                        token_counter -= split_adv_val
++                        curr_ptr += split_adv_val
++
++                if stop:
++                    if y_cur_len == 0:
++                        y_buf[:, :1].zero_()
++                        y_cur_len = 1
++                    if streaming_mode:
++                        yield (y_buf[:, curr_ptr:y_cur_len].clone() if curr_ptr < y_cur_len else None), True
++                    break
++
++                y_emb = self.ar_audio_embedding(y_buf[:, y_cur_len - 1 : y_cur_len])
++                if use_x_scale:
++                    xy_pos = y_emb * x_scale + pe_scaled[:, idx : idx + 1]
++                else:
++                    xy_pos = y_emb + pe_scaled[:, idx : idx + 1]
++                idx += 1
++                continue
++
++            in_no_eos_phase = idx < 11
++            if in_no_eos_phase:
++                batch_k = 11 - idx
+             else:
+-                xy_dec, k_cache, v_cache = self.t2s_transformer.decode_next_token(xy_pos, k_cache, v_cache)
+-
+-            logits = self.ar_predict_layer(xy_dec[:, -1])
+-
+-            if idx == 0:
+-                xy_attn_mask = None
+-            if idx < 11:  ###至少预测出10个token不然不给停止（0.4s）
+-                logits = logits[:, :-1]
+-
+-            samples = sample(
+-                logits, y, top_k=top_k, top_p=top_p, repetition_penalty=repetition_penalty, temperature=temperature
+-            )[0]
+-
+-            y = torch.concat([y, samples], dim=1)
+-
+-            if early_stop_num != -1 and (y.shape[1] - prefix_len) > early_stop_num:
+-                print("use early stop num:", early_stop_num)
++                batch_k = min(sync_batch_k, max_steps - idx)
++
++            if early_stop_num != -1:
++                rem_early = early_stop_num - (y_cur_len - prefix_len) + 1
++                batch_k = min(batch_k, max(1, rem_early))
++
++            if streaming_mode:
++                if mute_emb_sim_matrix is None:
++                    if token_counter < chunk_length:
++                        batch_k = min(batch_k, chunk_length - token_counter)
++                    else:
++                        batch_k = 1
++                else:
++                    steps_before_mute = (mute_threshold_len - 1) - token_counter
++                    batch_k = min(batch_k, max(1, steps_before_mute))
++
++            batch_start_idx = idx
++            batch_start_y_len = y_cur_len
++            batch_start_tc = token_counter
++
++            for s in range(batch_k):
++                if check_cancel is not None:
++                    check_cancel()
++                step_idx = batch_start_idx + s
++                if xy_attn_mask is not None:
++                    xy_dec, k_cache, v_cache = self.t2s_transformer.process_prompt(xy_pos, xy_attn_mask, None)
++                    xy_attn_mask = None
++                else:
++                    xy_dec, k_cache, v_cache = self.t2s_transformer.decode_next_token(xy_pos, k_cache, v_cache)
++
++                logits = self.ar_predict_layer(xy_dec[:, -1])
++                if in_no_eos_phase:
++                    logits = logits[:, :-1]
++
++                samples = sample(
++                    logits,
++                    y_buf[:, :y_cur_len],
++                    top_k=top_k,
++                    top_p=top_p,
++                    repetition_penalty=repetition_penalty,
++                    temperature=temperature,
++                )[0]
++                y_buf[:, y_cur_len : y_cur_len + 1].copy_(samples)
++                y_cur_len += 1
++                token_counter += 1
++
++                if not in_no_eos_phase:
++                    eos_buf[s] = (logits.argmax(dim=-1)[0] == self.EOS) | (samples[0, 0] == self.EOS)
++
++                if step_idx + 1 < max_steps:
++                    y_emb = self.ar_audio_embedding(y_buf[:, y_cur_len - 1 : y_cur_len])
++                    if use_x_scale:
++                        xy_pos = y_emb * x_scale + pe_scaled[:, step_idx : step_idx + 1]
++                    else:
++                        xy_pos = y_emb + pe_scaled[:, step_idx : step_idx + 1]
++
++            eos_offset = -1
++            if not in_no_eos_phase:
++                eos_flags = eos_buf[:batch_k].tolist()
++                for s, flag in enumerate(eos_flags):
++                    if flag:
++                        eos_offset = s
++                        break
++
++            if eos_offset != -1:
++                last_idx = batch_start_idx + eos_offset
++                y_cur_len = batch_start_y_len + eos_offset
++                token_counter = batch_start_tc + eos_offset
+                 stop = True
+-
+-            if torch.argmax(logits, dim=-1)[0] == self.EOS or samples[0, 0] == self.EOS:
+-                stop = True
+-                y=y[:, :-1]
+-                token_counter -= 1
+-
+-            if idx == 1499:
+-                stop = True
++            else:
++                last_idx = batch_start_idx + batch_k - 1
++                if (early_stop_num != -1 and (y_cur_len - prefix_len) > early_stop_num) or last_idx == max_steps - 1:
++                    stop = True
+ 
+             if stop:
+-                if y.shape[1] == 0:
+-                    y = torch.concat([y, torch.zeros_like(samples)], dim=1)
+-                    print("bad zero prediction")
+-                # print(f"T2S Decoding EOS [{prefix_len} -> {y.shape[1]}]")
++                if y_cur_len == 0:
++                    y_buf[:, :1].zero_()
++                    y_cur_len = 1
+                 if streaming_mode:
+-                    yield y[:, curr_ptr:] if curr_ptr<y.shape[1] else None, True
++                    yield (y_buf[:, curr_ptr:y_cur_len].clone() if curr_ptr < y_cur_len else None), True
+                 break
+ 
+-
+-            if streaming_mode and (mute_emb_sim_matrix is not None) and (token_counter >= chunk_length+check_token_num):
+-                score = mute_emb_sim_matrix[y[0, curr_ptr:]] - chunk_split_thershold
+-                score[score<0]=-1
+-                score[:-1]=score[:-1]+score[1:] ##考虑连续两个token
+-                argmax_idx = score.argmax()
+-
+-                if score[argmax_idx]>=0 and argmax_idx+1>=chunk_length: 
+-                    print(f"\n\ncurr_ptr:{curr_ptr}")
+-                    yield y[:, curr_ptr:], False
+-                    token_counter -= argmax_idx+1
+-                    curr_ptr += argmax_idx+1
+-
+-
+-            elif streaming_mode and (mute_emb_sim_matrix is None) and (token_counter >= chunk_length):
+-                yield y[:, -token_counter:], False
+-                curr_ptr+=token_counter
++            if streaming_mode and (mute_emb_sim_matrix is None) and (token_counter >= chunk_length):
++                yield y_buf[:, y_cur_len - token_counter : y_cur_len].clone(), False
++                curr_ptr += token_counter
+                 token_counter = 0
+-                
+-
+-
+-            ####################### update next step ###################################
+-            y_emb = self.ar_audio_embedding(y[:, -1:])
+-            xy_pos = y_emb * self.ar_audio_position.x_scale + self.ar_audio_position.alpha * self.ar_audio_position.pe[
+-                :, y_len + idx
+-            ].to(dtype=y_emb.dtype, device=y_emb.device)
+-
+-
++
++            idx = batch_start_idx + batch_k
+ 
+         if not streaming_mode:
++            y_out = y_buf[:, :y_cur_len]
+             if ref_free:
+-                yield y, 0
+-            yield y, idx
++                yield y_out, 0
++            yield y_out, last_idx
+ 
+ 
+ 
+--- a/GPT_SoVITS/AR/models/utils.py
++++ b/GPT_SoVITS/AR/models/utils.py
+@@ -141,7 +141,8 @@
+     probs_sort,
+ ):  # Does multinomial sampling without a cuda synchronization
+     q = torch.empty_like(probs_sort).exponential_(1)
+-    return torch.argmax(probs_sort / q, dim=-1, keepdim=True).to(dtype=torch.int)
++    torch.div(probs_sort, q, out=q)
++    return torch.argmax(q, dim=-1, keepdim=True).to(dtype=torch.int)
+ 
+ 
+ def logits_to_probs(
+@@ -152,12 +153,9 @@
+     top_p: Optional[int] = None,
+     repetition_penalty: float = 1.0,
+ ):
+-    # if previous_tokens is not None:
+-    #     previous_tokens = previous_tokens.squeeze()
+-    # print(logits.shape,previous_tokens.shape)
+-    # pdb.set_trace()
+-    if previous_tokens is not None and repetition_penalty != 1.0:
+-        previous_tokens = previous_tokens.long()
++    if previous_tokens is not None and repetition_penalty != 1.0 and previous_tokens.numel() > 0:
++        if previous_tokens.dtype != torch.int64:
++            previous_tokens = previous_tokens.long()
+         score = torch.gather(logits, dim=1, index=previous_tokens)
+         score = torch.where(
+             score < 0,
+@@ -166,27 +164,32 @@
+         )
+         logits.scatter_(dim=1, index=previous_tokens, src=score)
+ 
++    temp = max(temperature, 1e-5)
++
+     if top_p is not None and top_p < 1.0:
+         sorted_logits, sorted_indices = torch.sort(logits, descending=True)
+-        cum_probs = torch.cumsum(torch.nn.functional.softmax(sorted_logits, dim=-1), dim=-1)
++        cum_probs = torch.cumsum(F.softmax(sorted_logits, dim=-1), dim=-1)
+         sorted_indices_to_remove = cum_probs > top_p
+         sorted_indices_to_remove[:, 0] = False  # keep at least one option
+-        indices_to_remove = sorted_indices_to_remove.scatter(
+-            dim=1,
+-            index=sorted_indices,
+-            src=sorted_indices_to_remove,
+-        )
+-        logits = logits.masked_fill(indices_to_remove, -float("Inf"))
+-
+-    logits = logits / max(temperature, 1e-5)
++        sorted_logits.masked_fill_(sorted_indices_to_remove, -float("Inf"))
++        if temp != 1.0:
++            sorted_logits.div_(temp)
++        if top_k is not None:
++            k = min(top_k, sorted_logits.size(-1))
++            pivot = sorted_logits[:, k - 1 : k]
++            sorted_logits.masked_fill_(sorted_logits < pivot, -float("Inf"))
++        filtered = torch.empty_like(sorted_logits)
++        filtered.scatter_(dim=1, index=sorted_indices, src=sorted_logits)
++        return F.softmax(filtered, dim=-1)
++
++    filtered = logits / temp if temp != 1.0 else logits.clone()
+ 
+     if top_k is not None:
+-        v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
+-        pivot = v[:, -1].unsqueeze(-1)
+-        logits = torch.where(logits < pivot, -float("Inf"), logits)
+-
+-    probs = torch.nn.functional.softmax(logits, dim=-1)
+-    return probs
++        v, _ = torch.topk(filtered, min(top_k, filtered.size(-1)))
++        pivot = v[:, -1:]
++        filtered.masked_fill_(filtered < pivot, -float("Inf"))
++
++    return F.softmax(filtered, dim=-1)
+ 
+ 
+ def sample(
+--- a/GPT_SoVITS/module/models.py
++++ b/GPT_SoVITS/module/models.py
+@@ -10,7 +10,6 @@
+ from module import commons
+ from module import modules
+ from module import attentions
+-from f5_tts.model import DiT
+ from torch.nn import Conv1d, ConvTranspose1d, Conv2d
+ from torch.nn.utils import weight_norm, remove_weight_norm, spectral_norm
+ from module.commons import init_weights, get_padding
+@@ -210,6 +209,75 @@
+         )
+ 
+         self.proj = nn.Conv1d(hidden_channels, out_channels * 2, 1)
++        self._text_cache = {}
++
++    def _encode_text_cached(self, text, text_lengths, y_dtype, test=None):
++        can_cache = (
++            not self.training
++            and not torch.is_grad_enabled()
++            and test != 1
++            and not torch.onnx.is_in_onnx_export()
++            and not torch.jit.is_tracing()
++        )
++        if not can_cache:
++            text_mask = torch.unsqueeze(commons.sequence_mask(text_lengths, text.size(1)), 1).to(y_dtype)
++            if test == 1:
++                text[:, :] = 0
++            text_enc = self.text_embedding(text).transpose(1, 2)
++            text_enc = self.encoder_text(text_enc * text_mask, text_mask)
++            return text_enc, text_mask
++
++        len_val = getattr(text_lengths, "_sovits_len_val", None)
++        if len_val is not None:
++            len_key = ("val", len_val)
++            len_ref = None
++        elif text_lengths.device.type == "cpu":
++            len_key = ("cpu", tuple(text_lengths.flatten().tolist()))
++            len_ref = None
++        else:
++            len_key = ("tid", id(text_lengths), text_lengths._version, text_lengths.data_ptr())
++            len_ref = text_lengths
++
++        id_key = (
++            "tid",
++            id(text),
++            text._version,
++            text.data_ptr(),
++            tuple(text.shape),
++            text.dtype,
++            text.device,
++            y_dtype,
++            len_key,
++        )
++        cached = self._text_cache.get(id_key)
++        if cached is not None:
++            return cached[0], cached[1]
++
++        content_key = None
++        if text.device.type == "cpu":
++            content_key = (
++                "cpu",
++                text.detach().contiguous().numpy().tobytes(),
++                tuple(text.shape),
++                text.dtype,
++                y_dtype,
++                len_key,
++            )
++            cached = self._text_cache.get(content_key)
++            if cached is not None:
++                return cached[0], cached[1]
++
++        text_mask = torch.unsqueeze(commons.sequence_mask(text_lengths, text.size(1)), 1).to(y_dtype)
++        text_enc = self.text_embedding(text).transpose(1, 2)
++        text_enc = self.encoder_text(text_enc * text_mask, text_mask)
++
++        if len(self._text_cache) >= 8:
++            self._text_cache.clear()
++        entry = (text_enc, text_mask, text, len_ref)
++        self._text_cache[id_key] = entry
++        if content_key is not None:
++            self._text_cache[content_key] = entry
++        return text_enc, text_mask
+ 
+     def forward(self, y, y_lengths, text, text_lengths, ge, speed=1, test=None, result_length:int=None, overlap_frames:torch.Tensor=None, padding_length:int=None):
+         y_mask = torch.unsqueeze(commons.sequence_mask(y_lengths, y.size(2)), 1).to(y.dtype)
+@@ -218,11 +286,7 @@
+ 
+         y = self.encoder_ssl(y * y_mask, y_mask)
+ 
+-        text_mask = torch.unsqueeze(commons.sequence_mask(text_lengths, text.size(1)), 1).to(y.dtype)
+-        if test == 1:
+-            text[:, :] = 0
+-        text = self.text_embedding(text).transpose(1, 2)
+-        text = self.encoder_text(text * text_mask, text_mask)
++        text, text_mask = self._encode_text_cached(text, text_lengths, y.dtype, test=test)
+         y = self.mrte(y, y_mask, text, text_mask, ge)
+ 
+         if padding_length is not None and padding_length!=0:
+@@ -238,14 +302,12 @@
+ 
+         if overlap_frames is not None:
+             overlap_len = overlap_frames.shape[-1]
+-            window = WINDOW.get(overlap_len, None)
++            win_key = (overlap_len, y.device)
++            window = WINDOW.get(win_key, None)
+             if window is None:
+-                # WINDOW[overlap_len] = torch.hann_window(overlap_len*2, device=y.device, dtype=y.dtype)
+-                WINDOW[overlap_len] = torch.sin(torch.arange(overlap_len*2, device=y.device) * torch.pi / (overlap_len*2))
+-                window = WINDOW[overlap_len]
+-
+-
+-            window = window.to(y.device)
++                window = torch.sin(torch.arange(overlap_len*2, device=y.device) * torch.pi / (overlap_len*2))
++                WINDOW[win_key] = window
++
+             y[:,:,:overlap_len] = (
+                 window[:overlap_len].view(1, 1, -1) * y[:,:,:overlap_len]
+                 + window[overlap_len:].view(1, 1, -1) * overlap_frames
+@@ -930,6 +992,8 @@
+             self.sv_emb = nn.Linear(20480, gin_channels)
+             self.ge_to512 = nn.Linear(gin_channels, 512)
+             self.prelu = nn.PReLU(num_parameters=gin_channels)
++        self._ge_cache = None
++        self._len_tensor_cache = {}
+ 
+     def forward(self, ssl, y, y_lengths, text, text_lengths, sv_emb=None):
+         y_mask = torch.unsqueeze(commons.sequence_mask(y_lengths, y.size(2)), 1).to(y.dtype)
+@@ -991,24 +1055,77 @@
+         return o, y_mask, (z, z_p, m_p, logs_p)
+ 
+ 
+-    @torch.no_grad()
+-    def decode(self, codes, text, refer, noise_scale=0.5, speed=1, sv_emb=None):
+-        def get_ge(refer, sv_emb):
++    @staticmethod
++    def _ensure_module_device(module, device):
++        if module is None:
++            return
++        for p in module.parameters():
++            if p.device != device:
++                module.to(device)
++                return
++        for b in module.buffers():
++            if b.device != device:
++                module.to(device)
++                return
++
++    def _get_len_tensor(self, length: int, device):
++        key = (int(length), device)
++        cached = self._len_tensor_cache.get(key)
++        if cached is not None:
++            return cached
++        tensor = torch.LongTensor([length]).to(device)
++        tensor._sovits_len_val = int(length)
++        if len(self._len_tensor_cache) >= 256:
++            self._len_tensor_cache.clear()
++        self._len_tensor_cache[key] = tensor
++        return tensor
++
++    def _resolve_ge(self, refer, sv_emb):
++        def _tkey(t):
++            if t is None:
++                return None
++            return (id(t), t._version, t.data_ptr(), tuple(t.shape), t.dtype, t.device)
++
++        is_list = type(refer) == list
++        refer_items = refer if is_list else [refer]
++        if self.is_v2pro:
++            sv_items = sv_emb if is_list else [sv_emb]
++        else:
++            sv_items = [None] * len(refer_items)
++
++        can_cache = not self.training and not torch.is_grad_enabled()
++        cache_key = None
++        if can_cache:
++            cache_key = (
++                is_list,
++                self.is_v2pro,
++                self.version,
++                tuple(_tkey(r) for r in refer_items),
++                tuple(_tkey(s) for s in sv_items) if self.is_v2pro else None,
++            )
++            cached = self._ge_cache
++            if cached is not None and cached["key"] == cache_key:
++                return cached["ge"], cached["ge512"]
++
++        def get_ge(_refer, _sv_emb):
+             ge = None
+-            if refer is not None:
+-                refer_lengths = torch.LongTensor([refer.size(2)]).to(refer.device)
+-                refer_mask = torch.unsqueeze(commons.sequence_mask(refer_lengths, refer.size(2)), 1).to(refer.dtype)
++            if _refer is not None:
++                self._ensure_module_device(self.ref_enc, _refer.device)
++                refer_lengths = self._get_len_tensor(_refer.size(2), _refer.device)
++                refer_mask = torch.unsqueeze(commons.sequence_mask(refer_lengths, _refer.size(2)), 1).to(_refer.dtype)
+                 if self.version == "v1":
+-                    ge = self.ref_enc(refer * refer_mask, refer_mask)
++                    ge = self.ref_enc(_refer * refer_mask, refer_mask)
+                 else:
+-                    ge = self.ref_enc(refer[:, :704] * refer_mask, refer_mask)
++                    ge = self.ref_enc(_refer[:, :704] * refer_mask, refer_mask)
+                 if self.is_v2pro:
+-                    sv_emb = self.sv_emb(sv_emb)  # B*20480->B*512
+-                    ge += sv_emb.unsqueeze(-1)
++                    self._ensure_module_device(self.sv_emb, _refer.device)
++                    self._ensure_module_device(self.prelu, _refer.device)
++                    _sv_emb = self.sv_emb(_sv_emb)  # B*20480->B*512
++                    ge += _sv_emb.unsqueeze(-1)
+                     ge = self.prelu(ge)
+             return ge
+ 
+-        if type(refer) == list:
++        if is_list:
+             ges = []
+             for idx, _refer in enumerate(refer):
+                 ge = get_ge(_refer, sv_emb[idx] if self.is_v2pro else None)
+@@ -1017,8 +1134,31 @@
+         else:
+             ge = get_ge(refer, sv_emb)
+ 
+-        y_lengths = torch.LongTensor([codes.size(2) * 2]).to(codes.device)
+-        text_lengths = torch.LongTensor([text.size(-1)]).to(text.device)
++        if self.is_v2pro and ge is not None:
++            self._ensure_module_device(self.ge_to512, ge.device)
++            ge512 = self.ge_to512(ge.transpose(2, 1)).transpose(2, 1)
++        else:
++            ge512 = ge
++
++        if can_cache and ge is not None:
++            self._ge_cache = {
++                "key": cache_key,
++                "ge": ge,
++                "ge512": ge512,
++                "refs": (tuple(refer_items), tuple(sv_items)),
++            }
++        return ge, ge512
++
++    def _flow_and_decode(self, z_p, y_mask, ge):
++        z = self.flow(z_p, y_mask, g=ge, reverse=True)
++        return self.dec((z * y_mask)[:, :, :], g=ge)
++
++    @torch.no_grad()
++    def decode(self, codes, text, refer, noise_scale=0.5, speed=1, sv_emb=None):
++        ge, ge512 = self._resolve_ge(refer, sv_emb)
++
++        y_lengths = self._get_len_tensor(codes.size(2) * 2, codes.device)
++        text_lengths = self._get_len_tensor(text.size(-1), text.device)
+ 
+         quantized = self.quantizer.decode(codes)
+         if self.semantic_frame_rate == "25hz":
+@@ -1028,45 +1168,21 @@
+             y_lengths,
+             text,
+             text_lengths,
+-            self.ge_to512(ge.transpose(2, 1)).transpose(2, 1) if self.is_v2pro else ge,
++            ge512,
+             speed,
+         )
+         z_p = m_p + torch.randn_like(m_p) * torch.exp(logs_p) * noise_scale
+ 
+-        z = self.flow(z_p, y_mask, g=ge, reverse=True)
+-
+-        o = self.dec((z * y_mask)[:, :, :], g=ge)
++        o = self._flow_and_decode(z_p, y_mask, ge)
+         return o
+ 
+ 
+     @torch.no_grad()
+     def decode_streaming(self, codes, text, refer, noise_scale=0.5, speed=1, sv_emb=None, result_length:int=None, overlap_frames:torch.Tensor=None, padding_length:int=None):
+-        def get_ge(refer, sv_emb):
+-            ge = None
+-            if refer is not None:
+-                refer_lengths = torch.LongTensor([refer.size(2)]).to(refer.device)
+-                refer_mask = torch.unsqueeze(commons.sequence_mask(refer_lengths, refer.size(2)), 1).to(refer.dtype)
+-                if self.version == "v1":
+-                    ge = self.ref_enc(refer * refer_mask, refer_mask)
+-                else:
+-                    ge = self.ref_enc(refer[:, :704] * refer_mask, refer_mask)
+-                if self.is_v2pro:
+-                    sv_emb = self.sv_emb(sv_emb)  # B*20480->B*512
+-                    ge += sv_emb.unsqueeze(-1)
+-                    ge = self.prelu(ge)
+-            return ge
+-
+-        if type(refer) == list:
+-            ges = []
+-            for idx, _refer in enumerate(refer):
+-                ge = get_ge(_refer, sv_emb[idx] if self.is_v2pro else None)
+-                ges.append(ge)
+-            ge = torch.stack(ges, 0).mean(0)
+-        else:
+-            ge = get_ge(refer, sv_emb)
+-
+-        y_lengths = torch.LongTensor([codes.size(2) * 2]).to(codes.device)
+-        text_lengths = torch.LongTensor([text.size(-1)]).to(text.device)
++        ge, ge512 = self._resolve_ge(refer, sv_emb)
++
++        y_lengths = self._get_len_tensor(codes.size(2) * 2, codes.device)
++        text_lengths = self._get_len_tensor(text.size(-1), text.device)
+ 
+         quantized = self.quantizer.decode(codes)
+         if self.semantic_frame_rate == "25hz":
+@@ -1078,7 +1194,7 @@
+             y_lengths,
+             text,
+             text_lengths,
+-            self.ge_to512(ge.transpose(2, 1)).transpose(2, 1) if self.is_v2pro else ge,
++            ge512,
+             speed,
+             result_length=result_length, 
+             overlap_frames=overlap_frames, 
+@@ -1086,12 +1202,11 @@
+             )
+         z_p = m_p + torch.randn_like(m_p) * torch.exp(logs_p) * noise_scale
+ 
+-        z = self.flow(z_p, y_mask, g=ge, reverse=True)
+-
+-        o = self.dec((z * y_mask)[:, :, :], g=ge)
++        o = self._flow_and_decode(z_p, y_mask, ge)
+         return o, y_, y_mask_
+ 
+     def extract_latent(self, x):
++        self._ensure_module_device(self.ssl_proj, x.device)
+         ssl = self.ssl_proj(x)
+         quantized, codes, commit_loss, quantized_list = self.quantizer(ssl)
+         return codes.transpose(0, 1)
+@@ -1301,6 +1416,7 @@
+         self.bridge = nn.Sequential(nn.Conv1d(inter_channels, inter_channels2, 1, stride=1), nn.LeakyReLU())
+         self.wns1 = Encoder(inter_channels2, inter_channels2, inter_channels2, 5, 1, 8, gin_channels=gin_channels)
+         self.linear_mel = nn.Conv1d(inter_channels2, 100, 1, stride=1)
++        from f5_tts.model import DiT
+         dit = DiT(**dict(dim=1024, depth=22, heads=16, ff_mult=2, text_dim=inter_channels2,
+                          conv_layers=4, use_step_embedding=version not in {"v5dev", "v5turbo"}))
+         if version in {"v5dev", "v5turbo"}:
+@@ -1460,6 +1576,7 @@
+         self.bridge = nn.Sequential(nn.Conv1d(inter_channels, inter_channels2, 1, stride=1), nn.LeakyReLU())
+         self.wns1 = Encoder(inter_channels2, inter_channels2, inter_channels2, 5, 1, 8, gin_channels=gin_channels)
+         self.linear_mel = nn.Conv1d(inter_channels2, 100, 1, stride=1)
++        from f5_tts.model import DiT
+         self.cfm = CFM(
+             100,
+             DiT(**dict(dim=1024, depth=22, heads=16, ff_mult=2, text_dim=inter_channels2, conv_layers=4)),
+--- a/GPT_SoVITS/text/g2pw/onnx_api.py
++++ b/GPT_SoVITS/text/g2pw/onnx_api.py
+@@ -19,18 +19,13 @@
+ from .utils import load_config
+ 
+ onnxruntime.set_default_logger_severity(3)
+-try:
+-    onnxruntime.preload_dlls()
+-except Exception:
+-    pass
+ warnings.filterwarnings("ignore")
+ 
+ model_version = "1.1"
++DEFAULT_G2PW_CPU_THREADS = 4
+ 
+ 
+ def predict(session, onnx_input: Dict[str, Any], labels: List[str]) -> Tuple[List[str], List[float]]:
+-    all_preds = []
+-    all_confidences = []
+     probs = session.run(
+         [],
+         {
+@@ -43,12 +38,13 @@
+         },
+     )[0]
+ 
+-    preds = np.argmax(probs, axis=1).tolist()
+-    max_probs = []
+-    for index, arr in zip(preds, probs.tolist()):
+-        max_probs.append(arr[index])
+-    all_preds += [labels[pred] for pred in preds]
+-    all_confidences += max_probs
++    probs_arr = np.asarray(probs)
++    if probs_arr.shape[0] == 0:
++        return [], []
++    preds = np.argmax(probs_arr, axis=1)
++    max_probs = probs_arr[np.arange(len(preds)), preds]
++    all_preds = [labels[int(pred)] for pred in preds.tolist()]
++    all_confidences = max_probs.tolist()
+ 
+     return all_preds, all_confidences
+ 
+@@ -315,6 +311,46 @@
+         return preds, confidences
+ 
+ 
++def _resolve_g2pw_device(device: str = None) -> str:
++    raw = device if device is not None else os.getenv("SOVITSKIT_G2PW_DEVICE", "cpu")
++    normalized = str(raw).strip().lower()
++    if normalized == "cuda":
++        return "cuda"
++    return "cpu"
++
++
++def _resolve_g2pw_threads(default: int = 2, min_threads: int = 1, max_threads: int = 8) -> int:
++    for env_name in ("SOVITSKIT_G2PW_THREADS", "OMP_NUM_THREADS"):
++        raw = os.getenv(env_name)
++        if raw is None or not raw.strip():
++            continue
++        try:
++            parsed = int(raw.strip())
++        except ValueError:
++            continue
++        return max(min_threads, min(max_threads, parsed))
++    return max(min_threads, min(max_threads, default))
++
++
++def _select_g2pw_onnx_path(model_dir: str) -> str:
++    use_int8 = os.getenv("SOVITSKIT_G2PW_INT8", "").strip().lower() in {"1", "true", "yes", "on"}
++    candidates = []
++    if use_int8:
++        candidates.extend(
++            [
++                os.path.join(model_dir, "g2pW.int8.onnx"),
++                os.path.join(model_dir, "g2pw.int8.onnx"),
++            ]
++        )
++    candidates.extend(
++        [
++            os.path.join(model_dir, "g2pW.onnx"),
++            os.path.join(model_dir, "g2pw.onnx"),
++        ]
++    )
++    return _find_first_existing_file(*candidates)
++
++
+ class G2PWOnnxConverter(_G2PWBaseOnnxConverter):
+     def __init__(
+         self,
+@@ -322,6 +358,7 @@
+         style: str = "bopomofo",
+         model_source: str = None,
+         enable_non_tradional_chinese: bool = False,
++        device: str = None,
+     ):
+         super().__init__(
+             model_dir=model_dir,
+@@ -330,28 +367,37 @@
+             enable_non_tradional_chinese=enable_non_tradional_chinese,
+         )
+ 
++        requested_device = _resolve_g2pw_device(device)
++        threads = _resolve_g2pw_threads(default=DEFAULT_G2PW_CPU_THREADS)
++
+         sess_options = onnxruntime.SessionOptions()
+         sess_options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
+         sess_options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+-        sess_options.intra_op_num_threads = 2
+-
+-        onnx_path = _find_first_existing_file(
+-            os.path.join(self.model_dir, "g2pW.onnx"),
+-            os.path.join(self.model_dir, "g2pw.onnx"),
+-        )
+-
+-        if "CUDAExecutionProvider" in onnxruntime.get_available_providers():
+-            self.session_g2pw = onnxruntime.InferenceSession(
+-                onnx_path,
+-                sess_options=sess_options,
+-                providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+-            )
++        sess_options.intra_op_num_threads = threads
++        sess_options.inter_op_num_threads = 1
++        sess_options.enable_cpu_mem_arena = True
++        sess_options.enable_mem_pattern = True
++
++        self.intra_op_num_threads = threads
++        self.onnx_path = _select_g2pw_onnx_path(self.model_dir)
++
++        if requested_device == "cuda" and "CUDAExecutionProvider" in onnxruntime.get_available_providers():
++            try:
++                onnxruntime.preload_dlls()
++            except Exception:
++                pass
++            self.device = "cuda"
++            providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+         else:
+-            self.session_g2pw = onnxruntime.InferenceSession(
+-                onnx_path,
+-                sess_options=sess_options,
+-                providers=["CPUExecutionProvider"],
+-            )
++            self.device = "cpu"
++            providers = ["CPUExecutionProvider"]
++
++        self.providers = providers
++        self.session_g2pw = onnxruntime.InferenceSession(
++            self.onnx_path,
++            sess_options=sess_options,
++            providers=providers,
++        )
+ 
+     def _predict(self, model_input: Dict[str, Any]) -> Tuple[List[str], List[float]]:
+         return predict(session=self.session_g2pw, onnx_input=model_input, labels=self.labels)
+--- a/GPT_SoVITS/TTS_infer_pack/TextPreprocessor.py
++++ b/GPT_SoVITS/TTS_infer_pack/TextPreprocessor.py
+@@ -1,3 +1,5 @@
++import collections
++import concurrent.futures
+ import os
+ import sys
+ import threading
+@@ -49,12 +51,117 @@
+     return result
+ 
+ 
++def _normalize_bert_cpu_dtype(bert_cpu_dtype: str) -> str:
++    raw = str(bert_cpu_dtype if bert_cpu_dtype is not None else "bf16").strip().lower()
++    if raw in ("bf16", "bfloat16"):
++        return "bf16"
++    if raw in ("fp32", "float32"):
++        return "fp32"
++    raise ValueError(f"Unsupported bert_cpu_dtype={bert_cpu_dtype!r}; expected 'bf16' or 'fp32'")
++
++
++def _infer_module_device(module, fallback_device) -> torch.device:
++    if module is not None:
++        for param in module.parameters():
++            return param.device
++        for buf in module.buffers():
++            return buf.device
++    return torch.device(fallback_device)
++
++
++def _same_device(a: torch.device, b: torch.device) -> bool:
++    if a.type != b.type:
++        return False
++    if a.index is None or b.index is None:
++        return True
++    return a.index == b.index
++
++
+ class TextPreprocessor:
+-    def __init__(self, bert_model: AutoModelForMaskedLM, tokenizer: AutoTokenizer, device: torch.device):
++    def __init__(
++        self,
++        bert_model: AutoModelForMaskedLM,
++        tokenizer: AutoTokenizer,
++        device: torch.device,
++        bert_device=None,
++        bert_cpu_dtype: str = "bf16",
++    ):
+         self.bert_model = bert_model
++        self._bert_pruned = False
++        self.bert_backbone = self._prepare_bert_backbone(bert_model)
+         self.tokenizer = tokenizer
+         self.device = device
++        self.bert_cpu_dtype = _normalize_bert_cpu_dtype(bert_cpu_dtype)
++
++        if bert_device is not None:
++            self.bert_device = torch.device(bert_device)
++            self._configure_bert_backbone_device_and_dtype()
++        else:
++            self.bert_device = _infer_module_device(self.bert_backbone, device)
++
+         self.bert_lock = threading.RLock()
++        self._prefetch_lock = threading.Lock()
++        self._prefetch_executor = None
++        self._prefetch_futures: Dict[Tuple[str, str, str], concurrent.futures.Future] = {}
++        self._prefetch_results: "collections.OrderedDict[Tuple[str, str, str], Tuple[list, torch.Tensor, str]]" = (
++            collections.OrderedDict()
++        )
++        self._prefetch_max_entries = 32
++        self._prefetch_generation = 0
++
++    def _configure_bert_backbone_device_and_dtype(self):
++        if self.bert_backbone is None:
++            return
++        target_dev = self.bert_device
++        if target_dev.type == "cpu":
++            target_dtype = torch.bfloat16 if self.bert_cpu_dtype == "bf16" else torch.float32
++            first_param = next(self.bert_backbone.parameters(), None)
++            if first_param is None or not _same_device(first_param.device, target_dev) or first_param.dtype != target_dtype:
++                self.bert_backbone = self.bert_backbone.to(device=target_dev, dtype=target_dtype)
++        else:
++            first_param = next(self.bert_backbone.parameters(), None)
++            if first_param is None or not _same_device(first_param.device, target_dev):
++                self.bert_backbone = self.bert_backbone.to(device=target_dev)
++
++    def _prepare_bert_backbone(self, bert_model):
++        if bert_model is None:
++            self._bert_pruned = False
++            return None
++
++        if hasattr(bert_model, "bert") and bert_model.bert is not None:
++            backbone = bert_model.bert
++            if hasattr(bert_model, "cls"):
++                delattr(bert_model, "cls")
++        elif hasattr(bert_model, "roberta") and bert_model.roberta is not None:
++            backbone = bert_model.roberta
++            if hasattr(bert_model, "lm_head"):
++                delattr(bert_model, "lm_head")
++        else:
++            backbone = bert_model
++
++        if hasattr(backbone, "pooler") and backbone.pooler is not None:
++            backbone.pooler = None
++
++        encoder = getattr(backbone, "encoder", None)
++        layers = getattr(encoder, "layer", None)
++        if isinstance(layers, torch.nn.ModuleList):
++            if getattr(backbone, "_sovitskit_pruned_last_layers", False):
++                self._bert_pruned = True
++            elif len(layers) > 2:
++                encoder.layer = layers[: len(layers) - 2]
++                kept_layers = len(encoder.layer)
++                if getattr(backbone, "config", None) is not None and hasattr(backbone.config, "num_hidden_layers"):
++                    backbone.config.num_hidden_layers = kept_layers
++                if getattr(bert_model, "config", None) is not None and hasattr(bert_model.config, "num_hidden_layers"):
++                    bert_model.config.num_hidden_layers = kept_layers
++                backbone._sovitskit_pruned_last_layers = True
++                self._bert_pruned = True
++            else:
++                self._bert_pruned = False
++        else:
++            self._bert_pruned = bool(getattr(backbone, "_sovitskit_pruned_last_layers", False))
++
++        return backbone
+ 
+     def preprocess(self, text: str, lang: str, text_split_method: str, version: str = "v2") -> List[Dict]:
+         print(f"############ {i18n('切分文本')} ############")
+@@ -119,6 +226,78 @@
+     ) -> Tuple[list, torch.Tensor, str]:
+         return self.get_phones_and_bert(text, language, version)
+ 
++    def _ensure_prefetch_executor(self) -> concurrent.futures.ThreadPoolExecutor:
++        if self._prefetch_executor is None:
++            self._prefetch_executor = concurrent.futures.ThreadPoolExecutor(
++                max_workers=1,
++                thread_name_prefix="sovitskit-text-prefetch",
++            )
++        return self._prefetch_executor
++
++    def prefetch_texts(self, texts, language: str, version: str = "v2") -> int:
++        if not texts:
++            return 0
++        submitted = 0
++        with self._prefetch_lock:
++            gen = self._prefetch_generation
++            executor = self._ensure_prefetch_executor()
++            for text in texts:
++                if not isinstance(text, str) or not text:
++                    continue
++                key = (text, language, version)
++                if key in self._prefetch_results or key in self._prefetch_futures:
++                    continue
++                if len(self._prefetch_results) + len(self._prefetch_futures) >= self._prefetch_max_entries:
++                    break
++
++                def _worker(t=text, lang=language, ver=version, expected_gen=gen, cache_key=key):
++                    with self._prefetch_lock:
++                        if self._prefetch_generation != expected_gen:
++                            return None
++                    result = self.segment_and_extract_feature_for_text(t, lang, ver)
++                    with self._prefetch_lock:
++                        if self._prefetch_generation == expected_gen and cache_key in self._prefetch_futures:
++                            self._prefetch_futures.pop(cache_key, None)
++                            while len(self._prefetch_results) >= self._prefetch_max_entries:
++                                self._prefetch_results.popitem(last=False)
++                            self._prefetch_results[cache_key] = result
++                    return result
++
++                self._prefetch_futures[key] = executor.submit(_worker)
++                submitted += 1
++        return submitted
++
++    def get_prefetched_or_extract(
++        self, text: str, language: str, version: str = "v2"
++    ) -> Tuple[list, torch.Tensor, str]:
++        key = (text, language, version)
++        future = None
++        with self._prefetch_lock:
++            if key in self._prefetch_results:
++                return self._prefetch_results.pop(key)
++            future = self._prefetch_futures.pop(key, None)
++
++        if future is not None:
++            try:
++                result = future.result()
++            except concurrent.futures.CancelledError:
++                result = None
++            with self._prefetch_lock:
++                self._prefetch_results.pop(key, None)
++            if result is not None:
++                return result
++
++        return self.segment_and_extract_feature_for_text(text, language, version)
++
++    def clear_prefetch(self) -> None:
++        with self._prefetch_lock:
++            self._prefetch_generation += 1
++            futures = list(self._prefetch_futures.values())
++            self._prefetch_futures.clear()
++            self._prefetch_results.clear()
++        for future in futures:
++            future.cancel()
++
+     def get_phones_and_bert(self, text: str, language: str, version: str, final: bool = False):
+         with self.bert_lock:
+             text = re.sub(r' {2,}', ' ', text)
+@@ -189,19 +368,29 @@
+             return phones, bert, norm_text
+ 
+     def get_bert_feature(self, text: str, word2ph: list) -> torch.Tensor:
+-        with torch.no_grad():
++        assert len(word2ph) == len(text)
++        with torch.inference_mode():
+             inputs = self.tokenizer(text, return_tensors="pt")
++            bert_dev = torch.device(self.bert_device)
+             for i in inputs:
+-                inputs[i] = inputs[i].to(self.device)
+-            res = self.bert_model(**inputs, output_hidden_states=True)
+-            res = torch.cat(res["hidden_states"][-3:-2], -1)[0].cpu()[1:-1]
+-        assert len(word2ph) == len(text)
+-        phone_level_feature = []
+-        for i in range(len(word2ph)):
+-            repeat_feature = res[i].repeat(word2ph[i], 1)
+-            phone_level_feature.append(repeat_feature)
+-        phone_level_feature = torch.cat(phone_level_feature, dim=0)
+-        return phone_level_feature.T
++                if not _same_device(inputs[i].device, bert_dev):
++                    inputs[i] = inputs[i].to(bert_dev)
++            if self._bert_pruned:
++                res = self.bert_backbone(**inputs, output_hidden_states=False)
++                hidden = res["last_hidden_state"] if isinstance(res, dict) else res.last_hidden_state
++                res = hidden[0][1:-1]
++            else:
++                res = self.bert_backbone(**inputs, output_hidden_states=True)
++                hidden_states = res["hidden_states"] if isinstance(res, dict) else res.hidden_states
++                res = hidden_states[-3][0][1:-1]
++            if res.shape[0] != len(word2ph):
++                res = res[: len(word2ph)]
++            repeats = torch.tensor(word2ph, device=res.device, dtype=torch.long)
++            phone_level_feature = torch.repeat_interleave(res, repeats, dim=0).T
++            target_dev = torch.device(self.device)
++            if not _same_device(phone_level_feature.device, target_dev):
++                phone_level_feature = phone_level_feature.contiguous().to(target_dev, non_blocking=False)
++            return phone_level_feature
+ 
+     def clean_text_inf(self, text: str, language: str, version: str = "v2"):
+         language = language.replace("all_", "")
+@@ -212,12 +401,16 @@
+     def get_bert_inf(self, phones: list, word2ph: list, norm_text: str, language: str):
+         language = language.replace("all_", "")
+         if language == "zh":
+-            feature = self.get_bert_feature(norm_text, word2ph).to(self.device)
++            feature = self.get_bert_feature(norm_text, word2ph)
++            target_dev = torch.device(self.device)
++            if not _same_device(feature.device, target_dev):
++                feature = feature.contiguous().to(target_dev, non_blocking=False)
+         else:
+             feature = torch.zeros(
+                 (1024, len(phones)),
+                 dtype=torch.float32,
+-            ).to(self.device)
++                device=self.device,
++            )
+ 
+         return feature
+ 
+--- a/GPT_SoVITS/TTS_infer_pack/TTS.py
++++ b/GPT_SoVITS/TTS_infer_pack/TTS.py
+@@ -15,35 +15,29 @@
+ import os
+ from typing import List, Tuple, Union
+ 
+-import ffmpeg
+ from tools.acceleration import create_acceleration
+ from tools.portable_runtime import FFMPEG_EXE, prepare_transformers_flash_attention
+ 
+ prepare_transformers_flash_attention()
+ 
+-import librosa
+ import numpy as np
+ import torch
+ import torch.nn.functional as F
+ import yaml
+-from AR.models.t2s_lightning_module import Text2SemanticLightningModule
+-from BigVGAN.bigvgan import BigVGAN
+-from feature_extractor.cnhubert import CNHubert
+-from module.mel_processing import mel_spectrogram_torch, spectrogram_torch
+ from module.models import SynthesizerTrn, SynthesizerTrnV3, Generator
+-from module.models_v5 import synthesize_v5_mel, V5_VERSIONS
+-from peft import LoraConfig, get_peft_model
+ from process_ckpt import get_sovits_version_from_path_fast, load_sovits_new
+ from transformers import AutoModelForMaskedLM, AutoTokenizer
+ 
+-from tools.audio_sr import AP_BWE
+ from tools.i18n.i18n import I18nAuto, scan_language_list
+ from TTS_infer_pack.text_segmentation_method import splits
+ from TTS_infer_pack.TextPreprocessor import TextPreprocessor
+-from sv import SV
++
++V5_VERSIONS = {"v5dev", "v5turbo"}
+ 
+ resample_transform_dict = {}
+ resampy_filter_cache = {}
++sola_window_cache = {}
++sola_ones_cache = {}
+ 
+ 
+ def _resampy_gpu_filter(sr0, sr1, device):
+@@ -59,54 +53,14 @@
+ 
+ def resample(audio_tensor, sr0, sr1, device, match_librosa=False):
+     if match_librosa:
++        target_device = device if device is not None else audio_tensor.device
+         if int(sr0) == int(sr1):
+-            return audio_tensor.clone()
+-        ratio = float(sr1) / float(sr0)
+-        scale = min(1.0, ratio)
+-        n_orig = audio_tensor.shape[-1]
+-        n_out = int(n_orig * ratio)
+-        interp_win, interp_delta, num_table = _resampy_gpu_filter(sr0, sr1, audio_tensor.device)
+-        if ratio < 1.0:
+-            interp_win = interp_win * ratio
+-            interp_delta = interp_delta * ratio
+-        index_step = int(scale * num_table)
+-        nwin = interp_win.numel()
+-        t_all = torch.arange(n_out, device=audio_tensor.device, dtype=torch.float32) / ratio
+-        out = torch.zeros((audio_tensor.shape[0], n_out), device=audio_tensor.device, dtype=audio_tensor.dtype)
+-        chunk = 4096
+-        max_taps = (nwin + index_step - 1) // index_step
+-        for begin in range(0, n_out, chunk):
+-            t = t_all[begin:begin + chunk]
+-            n = torch.floor(t).long()
+-            frac = scale * (t - n.to(t.dtype))
+-            index_frac = frac * num_table
+-            offset = torch.floor(index_frac).long()
+-            eta = index_frac - offset.to(index_frac.dtype)
+-            ii = torch.arange(max_taps, device=audio_tensor.device).view(1, -1)
+-            li = offset.view(-1, 1) + ii * index_step
+-            lmax = torch.minimum(n + 1, (nwin - offset) // index_step).view(-1, 1)
+-            lm = ii < lmax
+-            li_safe = li.clamp(0, nwin - 1)
+-            lw = interp_win[li_safe] + eta.view(-1, 1) * interp_delta[li_safe]
+-            left_idx = (n.view(-1, 1) - ii).clamp(0, n_orig - 1)
+-            left = (lw * lm).to(audio_tensor.dtype)
+-            lv = audio_tensor[:, left_idx]
+-            frac_r = scale - frac
+-            index_frac = frac_r * num_table
+-            offset = torch.floor(index_frac).long()
+-            eta = index_frac - offset.to(index_frac.dtype)
+-            ri = offset.view(-1, 1) + ii * index_step
+-            rmax = torch.minimum(n_orig - n - 1, (nwin - offset) // index_step).view(-1, 1)
+-            rm = ii < rmax
+-            ri_safe = ri.clamp(0, nwin - 1)
+-            rw = interp_win[ri_safe] + eta.view(-1, 1) * interp_delta[ri_safe]
+-            right_idx = (n.view(-1, 1) + ii + 1).clamp(0, n_orig - 1)
+-            right = (rw * rm).to(audio_tensor.dtype)
+-            out[:, begin:begin + t.numel()] = (
+-                (lv * left.unsqueeze(0)).sum(-1)
+-                + (audio_tensor[:, right_idx] * right.unsqueeze(0)).sum(-1)
+-            )
+-        return out
++            return audio_tensor.to(device=target_device).clone()
++        import resampy
++        target_dtype = audio_tensor.dtype
++        arr = audio_tensor.detach().to(device="cpu", dtype=torch.float32).numpy()
++        out = resampy.resample(arr, int(sr0), int(sr1), axis=-1, filter="kaiser_best")
++        return torch.from_numpy(np.ascontiguousarray(out)).to(device=target_device, dtype=target_dtype)
+     global resample_transform_dict
+     key = "%s-%s-%s" % (sr0, sr1, str(device))
+     if key not in resample_transform_dict:
+@@ -117,6 +71,12 @@
+ def load_audio_gpu(path, target_sr, device, mono=True, dtype=torch.float32, match_librosa=False):
+     """Load audio once, then resample and keep the signal on the target device."""
+     audio, source_sr = torchaudio.load(path)
++    if match_librosa and source_sr != target_sr:
++        audio = audio.to(dtype=dtype)
++        if mono and audio.dim() == 2 and audio.shape[0] > 1:
++            audio = audio.mean(dim=0, keepdim=True)
++        audio = resample(audio, source_sr, target_sr, device, match_librosa=True)
++        return audio, target_sr
+     audio = audio.to(device=device, dtype=dtype)
+     if mono and audio.dim() == 2 and audio.shape[0] > 1:
+         audio = audio.mean(dim=0, keepdim=True)
+@@ -142,36 +102,42 @@
+     return (x + 1) / 2 * (spec_max - spec_min) + spec_min
+ 
+ 
+-mel_fn = lambda x: mel_spectrogram_torch(
+-    x,
+-    **{
+-        "n_fft": 1024,
+-        "win_size": 1024,
+-        "hop_size": 256,
+-        "num_mels": 100,
+-        "sampling_rate": 24000,
+-        "fmin": 0,
+-        "fmax": None,
+-        "center": False,
+-    },
+-)
+-
+-mel_fn_v4 = lambda x: mel_spectrogram_torch(
+-    x,
+-    **{
+-        "n_fft": 1280,
+-        "win_size": 1280,
+-        "hop_size": 320,
+-        "num_mels": 100,
+-        "sampling_rate": 32000,
+-        "fmin": 0,
+-        "fmax": None,
+-        "center": False,
+-    },
+-)
++def mel_fn(x):
++    from module.mel_processing import mel_spectrogram_torch
++    return mel_spectrogram_torch(
++        x,
++        **{
++            "n_fft": 1024,
++            "win_size": 1024,
++            "hop_size": 256,
++            "num_mels": 100,
++            "sampling_rate": 24000,
++            "fmin": 0,
++            "fmax": None,
++            "center": False,
++        },
++    )
++
++
++def mel_fn_v4(x):
++    from module.mel_processing import mel_spectrogram_torch
++    return mel_spectrogram_torch(
++        x,
++        **{
++            "n_fft": 1280,
++            "win_size": 1280,
++            "hop_size": 320,
++            "num_mels": 100,
++            "sampling_rate": 32000,
++            "fmin": 0,
++            "fmax": None,
++            "center": False,
++        },
++    )
+ 
+ 
+ def speed_change(input_audio: np.ndarray, speed: float, sr: int):
++    import ffmpeg
+     # 将 NumPy 数组转换为原始 PCM 流
+     raw_audio = input_audio.astype(np.int16).tobytes()
+ 
+@@ -413,6 +379,20 @@
+             print(f"Warning: Half precision is not supported on CPU, set is_half to False.")
+             self.is_half = False
+ 
++        self.defer_t2s_transformer_to_cpu: bool = bool(self.configs.get("defer_t2s_transformer_to_cpu", False))
++        self.defer_vits_trt_parts_to_cpu: bool = bool(self.configs.get("defer_vits_trt_parts_to_cpu", False))
++        self.defer_reference_models_to_cpu: bool = bool(self.configs.get("defer_reference_models_to_cpu", False))
++        bert_device = self.configs.get("bert_device", None)
++        if bert_device in [None, ""]:
++            self.bert_device = self.device
++        elif "cuda" in str(bert_device) and not torch.cuda.is_available():
++            print("Warning: CUDA is not available, set bert_device to CPU.")
++            self.bert_device = torch.device("cpu")
++        else:
++            self.bert_device = bert_device
++        bert_cpu_dtype = self.configs.get("bert_cpu_dtype", None)
++        self.bert_cpu_dtype: str = "bf16" if bert_cpu_dtype in [None, ""] else str(bert_cpu_dtype)
++
+         version = self.configs.get("version", None)
+         self.version = version
+         assert self.version in ["v1", "v2", "v3", "v4", "v5dev", "v5turbo", "v2Pro", "v2ProPlus"], "Invalid version!"
+@@ -510,14 +490,14 @@
+         else:
+             self.configs: TTS_Config = TTS_Config(configs)
+ 
+-        self.t2s_model: Text2SemanticLightningModule = None
++        self.t2s_model = None
+         self.t2s_accel = None
+         self.vits_model: Union[SynthesizerTrn, SynthesizerTrnV3] = None
+         self.bert_tokenizer: AutoTokenizer = None
+         self.bert_model: AutoModelForMaskedLM = None
+-        self.cnhuhbert_model: CNHubert = None
++        self.cnhuhbert_model = None
+         self.vocoder = None
+-        self.sr_model: AP_BWE = None
++        self.sr_model = None
+         self.sv_model = None
+         self.sr_model_not_exist: bool = False
+ 
+@@ -531,9 +511,20 @@
+ 
+         self._init_models()
+ 
+-        self.text_preprocessor: TextPreprocessor = TextPreprocessor(
+-            self.bert_model, self.bert_tokenizer, self.configs.device
+-        )
++        bert_device = getattr(self.configs, "bert_device", None) or self.configs.device
++        bert_cpu_dtype = getattr(self.configs, "bert_cpu_dtype", None) or "bf16"
++        try:
++            self.text_preprocessor: TextPreprocessor = TextPreprocessor(
++                self.bert_model,
++                self.bert_tokenizer,
++                self.configs.device,
++                bert_device=bert_device,
++                bert_cpu_dtype=bert_cpu_dtype,
++            )
++        except TypeError:
++            self.text_preprocessor: TextPreprocessor = TextPreprocessor(
++                self.bert_model, self.bert_tokenizer, self.configs.device
++            )
+ 
+         self.prompt_cache: dict = {
+             "ref_audio_path": None,
+@@ -560,9 +551,12 @@
+         # self.enable_half_precision(self.configs.is_half)
+ 
+     def init_cnhuhbert_weights(self, base_path: str):
++        from feature_extractor.cnhubert import CNHubert
+         print(f"Loading CNHuBERT weights from {base_path}")
+         self.cnhuhbert_model = CNHubert(base_path)
+         self.cnhuhbert_model = self.cnhuhbert_model.eval()
++        if getattr(self.configs, "defer_reference_models_to_cpu", False) and str(self.configs.device) != "cpu":
++            return
+         self.cnhuhbert_model = self.cnhuhbert_model.to(self.configs.device)
+         if self.configs.is_half and str(self.configs.device) != "cpu":
+             self.cnhuhbert_model = self.cnhuhbert_model.half()
+@@ -572,9 +566,17 @@
+         self.bert_tokenizer = AutoTokenizer.from_pretrained(base_path)
+         self.bert_model = AutoModelForMaskedLM.from_pretrained(base_path)
+         self.bert_model = self.bert_model.eval()
+-        self.bert_model = self.bert_model.to(self.configs.device)
+-        if self.configs.is_half and str(self.configs.device) != "cpu":
+-            self.bert_model = self.bert_model.half()
++        bert_device = getattr(self.configs, "bert_device", None) or self.configs.device
++        bert_cpu_dtype = getattr(self.configs, "bert_cpu_dtype", None) or "bf16"
++        if str(bert_device) == "cpu":
++            if bert_cpu_dtype == "bf16":
++                self.bert_model = self.bert_model.to(device="cpu", dtype=torch.bfloat16)
++            else:
++                self.bert_model = self.bert_model.to(device="cpu", dtype=torch.float32)
++        else:
++            self.bert_model = self.bert_model.to(bert_device)
++            if self.configs.is_half:
++                self.bert_model = self.bert_model.half()
+ 
+     def init_vits_weights(self, weights_path: str):
+         self.configs.vits_weights_path = weights_path
+@@ -643,12 +645,15 @@
+                 del vits_model.enc_q
+ 
+         self.is_v2pro = model_version in {"v2Pro", "v2ProPlus"}
++        if self.is_v2pro and hasattr(vits_model, "enc_q"):
++            del vits_model.enc_q
+ 
+         if if_lora_v3 == False:
+             print(
+                 f"Loading VITS weights from {weights_path}. {vits_model.load_state_dict(dict_s2['weight'], strict=False)}"
+             )
+         else:
++            from peft import LoraConfig, get_peft_model
+             print(
+                 f"Loading VITS pretrained weights from {weights_path}. {vits_model.load_state_dict(load_sovits_new(path_sovits)['weight'], strict=False)}"
+             )
+@@ -666,18 +671,65 @@
+ 
+             vits_model.cfm = vits_model.cfm.merge_and_unload()
+ 
+-        vits_model = vits_model.to(self.configs.device)
+         vits_model = vits_model.eval()
+-
+-        self.vits_model = vits_model
+-        if self.configs.is_half and str(self.configs.device) != "cpu":
+-            self.vits_model = self.vits_model.half()
++        defer_vits = (
++            bool(getattr(self.configs, "defer_vits_trt_parts_to_cpu", False))
++            and str(self.configs.device) != "cpu"
++            and not self.configs.use_vocoder
++        )
++        if defer_vits:
++            if self.configs.is_half:
++                vits_model = vits_model.half()
++            if getattr(vits_model, "quantizer", None) is not None:
++                vits_model.quantizer.to(self.configs.device)
++            enc_p = getattr(vits_model, "enc_p", None)
++            if enc_p is not None and getattr(enc_p, "proj", None) is not None:
++                enc_p.proj.to(self.configs.device)
++            self._install_deferred_vits_ref_offload(vits_model)
++            self.vits_model = vits_model
++        else:
++            vits_model = vits_model.to(self.configs.device)
++            self.vits_model = vits_model
++            if self.configs.is_half and str(self.configs.device) != "cpu":
++                self.vits_model = self.vits_model.half()
+ 
+         self.configs.save_configs()
+ 
+-
++    def _install_deferred_vits_ref_offload(self, vits_model):
++        orig_resolve_ge = getattr(vits_model, "_resolve_ge", None)
++        if orig_resolve_ge is None:
++            return
++        ref_attrs = ("ref_enc", "sv_emb", "ge_to512", "prelu")
++        target_device = str(self.configs.device)
++
++        def _is_non_cpu(mod):
++            if not isinstance(mod, torch.nn.Module):
++                return False
++            for p in mod.parameters():
++                if p.device.type != "cpu":
++                    return True
++            for b in mod.buffers():
++                if b.device.type != "cpu":
++                    return True
++            return False
++
++        def wrapped_resolve_ge(refer, sv_emb):
++            try:
++                return orig_resolve_ge(refer, sv_emb)
++            finally:
++                offloaded = False
++                for attr in ref_attrs:
++                    mod = getattr(vits_model, attr, None)
++                    if _is_non_cpu(mod):
++                        mod.to("cpu")
++                        offloaded = True
++                if offloaded and "cuda" in target_device and torch.cuda.is_available():
++                    torch.cuda.empty_cache()
++
++        vits_model._resolve_ge = wrapped_resolve_ge
+ 
+     def init_t2s_weights(self, weights_path: str):
++        from AR.models.t2s_lightning_module import Text2SemanticLightningModule
+         if self.t2s_accel is not None:
+             self.t2s_accel.close()
+             self.t2s_accel = None
+@@ -685,13 +737,41 @@
+         self.configs.t2s_weights_path = weights_path
+         self.configs.save_configs()
+         self.configs.hz = 50
+-        dict_s1 = torch.load(weights_path, map_location=self.configs.device, weights_only=False)
++        defer_t2s = (
++            bool(getattr(self.configs, "defer_t2s_transformer_to_cpu", False))
++            and str(self.configs.device) != "cpu"
++        )
++        dict_s1 = torch.load(
++            weights_path,
++            map_location="cpu" if defer_t2s else self.configs.device,
++            weights_only=False,
++        )
+         config = dict_s1["config"]
+         self.configs.max_sec = config["data"]["max_sec"]
+         t2s_model = Text2SemanticLightningModule(config, "****", is_train=False)
+         t2s_model.load_state_dict(dict_s1["weight"])
++        t2s_model = t2s_model.eval()
++        if defer_t2s:
++            if self.configs.is_half:
++                t2s_model = t2s_model.half()
++            codebook = t2s_model.model.ar_audio_embedding.weight.detach().clone()
++            mute_emb = codebook[self.configs.mute_tokens[self.configs.version]].unsqueeze(0)
++            sim_matrix = F.cosine_similarity(mute_emb.float(), codebook.float(), dim=-1).to(self.configs.device)
++            self.configs.mute_emb_sim_matrix = sim_matrix
++            for sub_name in (
++                "bert_proj",
++                "ar_text_embedding",
++                "ar_text_position",
++                "ar_audio_embedding",
++                "ar_audio_position",
++                "ar_predict_layer",
++            ):
++                sub = getattr(t2s_model.model, sub_name, None)
++                if sub is not None:
++                    sub.to(self.configs.device)
++            self.t2s_model = t2s_model
++            return
+         t2s_model = t2s_model.to(self.configs.device)
+-        t2s_model = t2s_model.eval()
+         self.t2s_model = t2s_model
+         if self.configs.is_half and str(self.configs.device) != "cpu":
+             self.t2s_model = self.t2s_model.half()
+@@ -710,6 +790,7 @@
+                 del self.vocoder
+                 self.empty_cache()
+ 
++            from BigVGAN.bigvgan import BigVGAN
+             self.vocoder = BigVGAN.from_pretrained(
+                 "%s/GPT_SoVITS/pretrained_models/models--nvidia--bigvgan_v2_24khz_100band_256x" % (now_dir,),
+                 use_cuda_kernel=False,
+@@ -769,7 +850,8 @@
+         if self.sr_model is not None:
+             return
+         try:
+-            self.sr_model: AP_BWE = AP_BWE(self.configs.device, DictToAttrRecursive)
++            from tools.audio_sr import AP_BWE
++            self.sr_model = AP_BWE(self.configs.device, DictToAttrRecursive)
+             self.sr_model_not_exist = False
+         except FileNotFoundError:
+             print(i18n("你没有下载超分模型的参数，因此不进行超分。如想超分请先参照教程把文件下载好"))
+@@ -778,7 +860,37 @@
+     def init_sv_model(self):
+         if self.sv_model is not None:
+             return
+-        self.sv_model = SV(self.configs.device, self.configs.is_half)
++        from sv import SV
++        defer_ref = (
++            bool(getattr(self.configs, "defer_reference_models_to_cpu", False))
++            and str(self.configs.device) != "cpu"
++        )
++        if defer_ref:
++            sv_model = SV("cpu", False)
++            sv_model.is_half = self.configs.is_half
++            orig_compute = sv_model.compute_embedding3
++            target_device = self.configs.device
++            target_half = bool(self.configs.is_half)
++
++            def deferred_compute_embedding3(wav, *args, **kwargs):
++                emb_mod = getattr(sv_model, "embedding_model", None)
++                is_nn = isinstance(emb_mod, torch.nn.Module)
++                if is_nn:
++                    if target_half:
++                        emb_mod.half()
++                    emb_mod.to(target_device)
++                try:
++                    return orig_compute(wav, *args, **kwargs)
++                finally:
++                    if is_nn:
++                        emb_mod.to("cpu")
++                        if "cuda" in str(target_device) and torch.cuda.is_available():
++                            torch.cuda.empty_cache()
++
++            sv_model.compute_embedding3 = deferred_compute_embedding3
++            self.sv_model = sv_model
++        else:
++            self.sv_model = SV(self.configs.device, self.configs.is_half)
+ 
+     def enable_half_precision(self, enable: bool = True, save: bool = True):
+         """
+@@ -803,7 +915,7 @@
+                 self.t2s_model = self.t2s_model.half()
+             if self.vits_model is not None:
+                 self.vits_model = self.vits_model.half()
+-            if self.bert_model is not None:
++            if self.bert_model is not None and str(getattr(self.configs, "bert_device", self.configs.device)) != "cpu":
+                 self.bert_model = self.bert_model.half()
+             if self.cnhuhbert_model is not None:
+                 self.cnhuhbert_model = self.cnhuhbert_model.half()
+@@ -886,6 +998,7 @@
+         maxx = audio.abs().max()
+         if maxx > 1:
+             audio /= min(2, maxx)
++        from module.mel_processing import spectrogram_torch
+         spec = spectrogram_torch(
+             audio,
+             self.configs.filter_length,
+@@ -909,28 +1022,55 @@
+             int(self.configs.sampling_rate * 0.3),
+             dtype=np.float16 if self.configs.is_half else np.float32,
+         )
+-        with torch.no_grad():
+-            wav16k, sr = load_audio_gpu(
+-                ref_wav_path, 16000, self.configs.device, mono=True,
+-                dtype=torch.float32, match_librosa=True,
+-            )
+-            if wav16k.shape[-1] > 160000 or wav16k.shape[-1] < 48000:
+-                raise OSError(i18n("参考音频在3~10秒范围外，请更换！"))
+-            zero_wav_torch = torch.from_numpy(zero_wav)
+-            wav16k = wav16k.squeeze(0)
+-            zero_wav_torch = zero_wav_torch.to(self.configs.device)
+-            if self.configs.is_half:
+-                wav16k = wav16k.half()
+-                zero_wav_torch = zero_wav_torch.half()
+-
+-            wav16k = torch.cat([wav16k, zero_wav_torch])
+-            hubert_feature = self.cnhuhbert_model.model(wav16k.unsqueeze(0))["last_hidden_state"].transpose(
+-                1, 2
+-            )  # .float()
+-            codes = self.vits_model.extract_latent(hubert_feature)
+-
+-            prompt_semantic = codes[0, 0].to(self.configs.device)
+-            self.prompt_cache["prompt_semantic"] = prompt_semantic
++        defer_ref = (
++            bool(getattr(self.configs, "defer_reference_models_to_cpu", False))
++            and str(self.configs.device) != "cpu"
++        )
++        defer_vits = (
++            bool(getattr(self.configs, "defer_vits_trt_parts_to_cpu", False))
++            and str(self.configs.device) != "cpu"
++        )
++        moved_hubert = False
++        try:
++            with torch.no_grad():
++                wav16k, sr = load_audio_gpu(
++                    ref_wav_path, 16000, self.configs.device, mono=True,
++                    dtype=torch.float32, match_librosa=True,
++                )
++                if wav16k.shape[-1] > 160000 or wav16k.shape[-1] < 48000:
++                    raise OSError(i18n("参考音频在3~10秒范围外，请更换！"))
++                zero_wav_torch = torch.from_numpy(zero_wav)
++                wav16k = wav16k.squeeze(0)
++                zero_wav_torch = zero_wav_torch.to(self.configs.device)
++                if self.configs.is_half:
++                    wav16k = wav16k.half()
++                    zero_wav_torch = zero_wav_torch.half()
++
++                wav16k = torch.cat([wav16k, zero_wav_torch])
++                if defer_ref and self.cnhuhbert_model is not None:
++                    self.cnhuhbert_model = self.cnhuhbert_model.to(self.configs.device)
++                    if self.configs.is_half:
++                        self.cnhuhbert_model = self.cnhuhbert_model.half()
++                    moved_hubert = True
++                hubert_feature = self.cnhuhbert_model.model(wav16k.unsqueeze(0))["last_hidden_state"].transpose(
++                    1, 2
++                )  # .float()
++                codes = self.vits_model.extract_latent(hubert_feature)
++
++                prompt_semantic = codes[0, 0].to(self.configs.device)
++                self.prompt_cache["prompt_semantic"] = prompt_semantic
++        finally:
++            offloaded_any = False
++            if moved_hubert and self.cnhuhbert_model is not None:
++                self.cnhuhbert_model = self.cnhuhbert_model.to("cpu")
++                offloaded_any = True
++            if (defer_ref or defer_vits) and self.vits_model is not None:
++                ssl_proj = getattr(self.vits_model, "ssl_proj", None)
++                if isinstance(ssl_proj, torch.nn.Module):
++                    ssl_proj.to("cpu")
++                    offloaded_any = True
++            if offloaded_any and "cuda" in str(self.configs.device) and torch.cuda.is_available():
++                torch.cuda.empty_cache()
+ 
+     def batch_sequences(self, sequences: List[torch.Tensor], axis: int = 0, pad_value: int = 0, max_length: int = None):
+         seq = sequences[0]
+@@ -1297,8 +1437,13 @@
+             def make_batch(batch_texts):
+                 batch_data = []
+                 print(f"############ {i18n('提取文本Bert特征')} ############")
++                extract_fn = getattr(
++                    self.text_preprocessor,
++                    "get_prefetched_or_extract",
++                    self.text_preprocessor.segment_and_extract_feature_for_text,
++                )
+                 for text in tqdm(batch_texts):
+-                    phones, bert_features, norm_text = self.text_preprocessor.segment_and_extract_feature_for_text(
++                    phones, bert_features, norm_text = extract_fn(
+                         text, text_lang, self.configs.version
+                     )
+                     if phones is None:
+@@ -1323,6 +1468,7 @@
+                 return batch[0]
+ 
+         t2 = time.perf_counter()
++        prefetch_submitted = False
+         try:
+             print("############ 推理 ############")
+             ###### inference ######
+@@ -1331,12 +1477,24 @@
+             audio = []
+             is_first_package = True
+             output_sr = self.configs.sampling_rate if not self.configs.use_vocoder else self.vocoder_configs["sr"]
+-            for item in data:
++            can_prefetch = (
++                streaming_mode
++                and len(data) > 1
++                and hasattr(self.text_preprocessor, "prefetch_texts")
++            )
++            for item_idx, item in enumerate(data):
+                 t3 = time.perf_counter()
+                 if return_fragment or streaming_mode:
+                     item = make_batch(item)
+                     if item is None:
+                         continue
++                    if can_prefetch and not prefetch_submitted and item_idx + 1 < len(data):
++                        remaining_texts = [t for batch_item in data[item_idx + 1 :] for t in batch_item]
++                        if remaining_texts:
++                            self.text_preprocessor.prefetch_texts(
++                                remaining_texts, text_lang, self.configs.version
++                            )
++                            prefetch_submitted = True
+ 
+                 batch_phones: List[torch.LongTensor] = item["phones"]
+                 # batch_phones:torch.LongTensor = item["phones"]
+@@ -1665,6 +1823,8 @@
+             self.init_vits_weights(self.configs.vits_weights_path)
+             raise e
+         finally:
++            if prefetch_submitted and hasattr(self.text_preprocessor, "clear_prefetch"):
++                self.text_preprocessor.clear_prefetch()
+             self.empty_cache()
+ 
+     def empty_cache(self):
+@@ -1694,9 +1854,9 @@
+ 
+         for i, batch in enumerate(audio):
+             for j, audio_fragment in enumerate(batch):
+-                max_audio = torch.abs(audio_fragment).max()  # 简单防止16bit爆音
+-                if max_audio > 1:
+-                    audio_fragment /= max_audio
++                if audio_fragment.numel() > 0:
++                    max_audio = torch.abs(audio_fragment).max()  # 简单防止16bit爆音
++                    audio_fragment = audio_fragment / torch.clamp(max_audio, min=1.0)
+                 audio_fragment: torch.Tensor = torch.cat([audio_fragment, zero_wav], dim=0) if fragment_interval>0 else audio_fragment
+                 audio[i][j] = audio_fragment
+ 
+@@ -1706,7 +1866,7 @@
+             # audio = [item for batch in audio for item in batch]
+             audio = sum(audio, [])
+ 
+-        audio = torch.cat(audio, dim=0)
++        audio = audio[0] if len(audio) == 1 else torch.cat(audio, dim=0)
+ 
+         if super_sampling:
+             print(f"############ {i18n('音频超采样')} ############")
+@@ -1719,13 +1879,11 @@
+                     audio /= max_audio
+                 audio = (audio * 32768).astype(np.int16)
+             else:
+-                audio = audio.cpu().numpy()
+-                audio = (audio * 32768).astype(np.int16)
++                audio = (audio * 32768).to(torch.int16).cpu().numpy()
+             t2 = time.perf_counter()
+             print(f"超采样用时：{t2 - t1:.3f}s")
+         else:
+-            audio = audio.cpu().numpy()
+-            audio = (audio * 32768).astype(np.int16)
++            audio = (audio * 32768).to(torch.int16).cpu().numpy()
+ 
+ 
+         # try:
+@@ -1764,6 +1922,7 @@
+         mel2 = mel_fn(ref_audio) if self.configs.version == "v3" else mel_fn_v4(ref_audio)
+         mel2 = norm_spec(mel2)
+         if self.configs.version in V5_VERSIONS:
++            from module.models_v5 import synthesize_v5_mel
+             fea_todo, _ = self.vits_model.decode_encp(semantic_tokens, phones, refer_audio_spec, ge, speed)
+             mel = synthesize_v5_mel(
+                 self.vits_model, fea_ref, fea_todo, mel2.to(self.precision), sample_steps, cfg_rate,
+@@ -1960,17 +2119,24 @@
+             # assert w1.shape == w2.shape
+             corr_norm = F.conv1d(w2.view(1, 1, -1), w1.view(1, 1, -1)).view(-1)
+ 
+-            corr_den = F.conv1d(w2.view(1, 1, -1)**2, torch.ones_like(w1).view(1, 1, -1)).view(-1)+ 1e-8
++            ones_key = (w1.numel(), str(f1.device), f1.dtype)
++            ones_kernel = sola_ones_cache.get(ones_key)
++            if ones_kernel is None:
++                ones_kernel = torch.ones((1, 1, w1.numel()), device=f1.device, dtype=f1.dtype)
++                sola_ones_cache[ones_key] = ones_kernel
++            corr_den = F.conv1d(w2.view(1, 1, -1)**2, ones_kernel).view(-1)+ 1e-8
+             idx = (corr_norm/corr_den.sqrt()).argmax()
+-
+-            print(f"seg_idx: {idx}")
+ 
+             # idx = corr.argmax()
+             f1_ = f1[: -overlap_len]
+             audio_fragments[i] = f1_
+ 
+             f2_ = f2[idx:]
+-            window = torch.hann_window((overlap_len) * 2, device=f1.device, dtype=f1.dtype)
++            win_key = (overlap_len, str(f1.device), f1.dtype)
++            window = sola_window_cache.get(win_key)
++            if window is None:
++                window = torch.hann_window((overlap_len) * 2, device=f1.device, dtype=f1.dtype)
++                sola_window_cache[win_key] = window
+             f2_[: overlap_len] = (
+                 window[: overlap_len] * f2_[: overlap_len]
+                 + window[overlap_len :] * f1[-overlap_len :]

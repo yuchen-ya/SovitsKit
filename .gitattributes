@@ -1,0 +1,13 @@
+* text=auto
+*.ts text eol=lf
+*.mjs text eol=lf
+*.py text eol=lf
+*.patch text eol=lf
+*.yml text eol=lf
+*.ps1 text eol=crlf
+*.json text eol=lf
+*.md text eol=lf
+
+# Keep any future internal release drafts out of source release archives.
+docs/releases/*-review.md export-ignore
+docs/releases/*-draft.md export-ignore

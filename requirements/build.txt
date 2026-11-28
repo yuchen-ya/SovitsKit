@@ -1,0 +1,3 @@
+# Build inputs for jieba/jieba_fast sdists; use a Python development distribution.
+setuptools==80.9.0
+wheel==0.45.1
