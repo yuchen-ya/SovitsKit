@@ -435,7 +435,7 @@
       ],
       "startupMs": 5241.4,
       "firstReqMs": 3005.7,
-      "firstPcmMs": 2041.3,
+      "firstPcmMs": 1946.2,
       "totalMs": 4063.2,
       "audioSeconds": 5.4,
       "rtf": 0.7524,
@@ -465,7 +465,12 @@
         1960.9,
         1905.1,
         1931.5
-      ]
+      ],
+      "sampleCount": 4,
+      "firstPcmP50": 1946.2,
+      "firstPcmP95": 2029.24,
+      "firstPcmMin": 1905.1,
+      "firstPcmMax": 2041.3
     },
     {
       "id": "sovitskit_cpu",
@@ -483,7 +488,7 @@
       ],
       "startupMs": 4742.5,
       "firstReqMs": 3237.0,
-      "firstPcmMs": 1595.5,
+      "firstPcmMs": 1595.45,
       "firstPcmFp32Ms": 1547.1,
       "totalMs": 3186.8,
       "totalFp32Ms": 3181.1,
@@ -516,7 +521,12 @@
         1592.3,
         1598.6,
         1585.2
-      ]
+      ],
+      "sampleCount": 4,
+      "firstPcmP50": 1595.45,
+      "firstPcmP95": 1713.86,
+      "firstPcmMin": 1585.2,
+      "firstPcmMax": 1734.2
     }
   ],
   "cpuOptimizations": [
@@ -755,8 +765,8 @@
     },
     {
       "title": "Zero-PyTorch 物理无 PyTorch 原生常驻运行时",
-      "gain": "-1.84 GiB RSS · 2.65× 启动",
-      "detail": "纯 NumPy 实现 WordPiece 分词、G2P、SinePos 与 SOLA 拼片，全栈仅 7 个轻量包；冷启动降至 2.58 s，常驻内存降至 2.44 GiB，取消响应 55.7 ms。"
+      "gain": "-1.84 GiB RSS · 2.58s 就绪",
+      "detail": "纯 NumPy 实现 WordPiece 分词、G2P、SinePos 与 SOLA 拼片，全栈仅 7 个轻量包；进程就绪降至 2.58 s（冷进程到首包约 4.25 s），常驻内存降至 2.44 GiB，取消响应 55.7 ms。"
     },
     {
       "title": "双设备流水线并行重叠 (AMD 核显 AR + CPU SoVITS)",

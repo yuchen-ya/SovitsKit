@@ -841,7 +841,7 @@
       </div>
       <div class="live-status-bar" id="gpu-status-bar">
         <span class="dot" id="gpu-dot"></span>
-        <span id="gpu-status-text">静态实测快照模式（运行 node demo/server.mjs 启用实机监控与试听）</span>
+        <span id="gpu-status-text">静态实测快照模式（运行 node demo/server.mjs 启用本机监控与 Live Lab）</span>
       </div>
     </header>
 
@@ -919,7 +919,7 @@
           </div>
         </div>
         <div class="notice-banner" id="audio-offline-note-igpu">
-          当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可直接试听与绘制本地核显 WAV 波形。
+          当前为静态快照模式；对比试听需自行生成或放入本地核显 WAV（放入 <code>.sovitskit/outputs/demo/</code> 或通过 <code>SOVITSKIT_DEMO_AUDIO_DIR</code> 指定）后再启动 <code>node demo/server.mjs</code>，启动服务本身不附带音频文件。
         </div>
         <div class="audio-grid-3" id="audio-grid-igpu"></div>
       </section>
@@ -1034,7 +1034,7 @@
           </div>
         </div>
         <div class="notice-banner" id="audio-offline-note-gpu">
-          当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可直接试听与绘制本地 WAV 波形。
+          当前为静态快照模式；对比试听需自行生成或放入本地 WAV（放入 <code>.sovitskit/outputs/demo/</code> 或通过 <code>SOVITSKIT_DEMO_AUDIO_DIR</code> 指定）后再启动 <code>node demo/server.mjs</code>，启动服务本身不附带音频文件。
         </div>
         <div class="audio-grid-3" id="audio-grid-gpu"></div>
       </section>
@@ -1117,7 +1117,7 @@
           </div>
         </div>
         <div class="notice-banner" id="audio-offline-note-cpu">
-          当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可直接试听与绘制本地 CPU WAV 波形。
+          当前为静态快照模式；对比试听需自行生成或放入本地 CPU WAV（放入 <code>.sovitskit/outputs/demo/</code> 或通过 <code>SOVITSKIT_DEMO_AUDIO_DIR</code> 指定）后再启动 <code>node demo/server.mjs</code>，启动服务本身不附带音频文件。
         </div>
         <div class="audio-grid-2" id="audio-grid-cpu"></div>
       </section>
@@ -1664,7 +1664,7 @@
           ],
           "startupMs": 5241.4,
           "firstReqMs": 3005.7,
-          "firstPcmMs": 2041.3,
+          "firstPcmMs": 1946.2,
           "totalMs": 4063.2,
           "audioSeconds": 5.4,
           "rtf": 0.7524,
@@ -1694,7 +1694,12 @@
             1960.9,
             1905.1,
             1931.5
-          ]
+          ],
+          "sampleCount": 4,
+          "firstPcmP50": 1946.2,
+          "firstPcmP95": 2029.24,
+          "firstPcmMin": 1905.1,
+          "firstPcmMax": 2041.3
         },
         {
           "id": "sovitskit_cpu",
@@ -1712,7 +1717,7 @@
           ],
           "startupMs": 4742.5,
           "firstReqMs": 3237.0,
-          "firstPcmMs": 1595.5,
+          "firstPcmMs": 1595.45,
           "firstPcmFp32Ms": 1547.1,
           "totalMs": 3186.8,
           "totalFp32Ms": 3181.1,
@@ -1745,7 +1750,12 @@
             1592.3,
             1598.6,
             1585.2
-          ]
+          ],
+          "sampleCount": 4,
+          "firstPcmP50": 1595.45,
+          "firstPcmP95": 1713.86,
+          "firstPcmMin": 1585.2,
+          "firstPcmMax": 1734.2
         }
       ],
       "cpuOptimizations": [
@@ -1984,8 +1994,8 @@
         },
         {
           "title": "Zero-PyTorch 物理无 PyTorch 原生常驻运行时",
-          "gain": "-1.84 GiB RSS · 2.65× 启动",
-          "detail": "纯 NumPy 实现 WordPiece 分词、G2P、SinePos 与 SOLA 拼片，全栈仅 7 个轻量包；冷启动降至 2.58 s，常驻内存降至 2.44 GiB，取消响应 55.7 ms。"
+          "gain": "-1.84 GiB RSS · 2.58s 就绪",
+          "detail": "纯 NumPy 实现 WordPiece 分词、G2P、SinePos 与 SOLA 拼片，全栈仅 7 个轻量包；进程就绪降至 2.58 s（冷进程到首包约 4.25 s），常驻内存降至 2.44 GiB，取消响应 55.7 ms。"
         },
         {
           "title": "双设备流水线并行重叠 (AMD 核显 AR + CPU SoVITS)",
@@ -2168,15 +2178,15 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
 
         <div class="kpi-card" style="--card-accent:#8b5cf6">
           <div class="kpi-head">
-            <span>常驻内存 &amp; 冷启动</span>
+            <span>常驻内存 &amp; 进程就绪</span>
             <span class="kpi-delta">${cur.zeroTorch ? 'Zero-PyTorch' : 'PyTorch 过渡版'}</span>
           </div>
           <div class="kpi-main">
             <span class="kpi-value">${rssGiB}</span>
-            <span class="kpi-unit">GiB · ${(cur.startupMs / 1000).toFixed(2)}s 启动</span>
+            <span class="kpi-unit">GiB · ${(cur.startupMs / 1000).toFixed(2)}s 就绪</span>
           </div>
           <div class="kpi-compare">
-            <span>省 ${rssSavedGiB} GiB RSS (vs CPU ${(cpu.rssWarmMiB / 1024).toFixed(2)} GiB)</span>
+            <span>冷进程到首包约 ${((cur.startupMs + cur.firstReqMs) / 1000).toFixed(2)}s (省 ${rssSavedGiB} GiB RSS)</span>
             <span class="base">${cur.zeroTorch ? 'torchModules=[]' : '含 PyTorch/ORT'}</span>
           </div>
         </div>
@@ -2301,11 +2311,17 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
             ...(r2f32 ? [[`${r2f32.realtimeFactor.toFixed(2)}× (RTF ${r2f32.rtfP50.toFixed(3)})`, 'hl-cyan']] : []),
             ...(r2bf16 ? [[`${r2bf16.realtimeFactor.toFixed(2)}× (RTF ${r2bf16.rtfP50.toFixed(3)})`, 'hl-good']] : []),
           ])}
-          ${trow('冷启动耗时 (含热缓存)', [
+          ${trow('进程就绪耗时 (startupMs · 含热缓存)', [
             [`${(cpu.startupMs / 1000).toFixed(2)} s`, 'hl-ref'],
             ...(r1 ? [[`${(r1.startupMs / 1000).toFixed(2)} s`, 'hl-ref']] : []),
             ...(r2f32 ? [[`${(r2f32.startupMs / 1000).toFixed(2)} s`, 'hl-cyan']] : []),
             ...(r2bf16 ? [[`${(r2bf16.startupMs / 1000).toFixed(2)} s`, 'hl-good']] : []),
+          ])}
+          ${trow('冷进程到首包 (startup + 首次请求)', [
+            [`${((cpu.startupMs + cpu.firstReqMs) / 1000).toFixed(2)} s`, 'hl-ref'],
+            ...(r1 ? [[`${((r1.startupMs + r1.firstReqMs) / 1000).toFixed(2)} s`, 'hl-ref']] : []),
+            ...(r2f32 ? [[`${((r2f32.startupMs + r2f32.firstReqMs) / 1000).toFixed(2)} s`, 'hl-cyan']] : []),
+            ...(r2bf16 ? [[`${((r2bf16.startupMs + r2bf16.firstReqMs) / 1000).toFixed(2)} s`, 'hl-good']] : []),
           ])}
           ${trow('流式打断取消确认 (Cancel ACK)', [
             [`${cpu.cancelAckMs.toFixed(1)} ms`, 'hl-ref'],
@@ -2796,8 +2812,8 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
             <span class="kpi-unit">ms</span>
           </div>
           <div class="kpi-compare">
-            <span>FP32 模式下 ${opt.firstPcmFp32Ms.toFixed(0)} ms (-24.2%)</span>
-            <span class="base">官方基线 ${base.firstPcmMs.toFixed(0)} ms</span>
+            <span>FP32 模式下 ${opt.firstPcmFp32Ms.toFixed(0)} ms (-${((1 - opt.firstPcmFp32Ms / base.firstPcmMs) * 100).toFixed(1)}%)</span>
+            <span class="base">官方基线 P50 ${base.firstPcmMs.toFixed(1)} ms (n=${base.sampleCount || 4})</span>
           </div>
         </div>
 
@@ -3007,15 +3023,15 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         return `<audio controls preload="none" src="/api/audio/${key}"></audio>`;
       }
       if (serverOnline) {
-        return `<div style="font-size:12px;color:var(--text-dim);padding:6px 0;">未检测到本地对比 WAV（Git 仓库不含私有音频，不影响实测指标展示）</div>`;
+        return `<div style="font-size:12px;color:var(--text-dim);padding:6px 0;">未检测到本地对比 WAV（需自行生成或放入本地 WAV，不影响实测指标展示）</div>`;
       }
-      return `<div style="font-size:12px;color:var(--text-dim);padding:6px 0;">静态快照模式：运行 <code>node demo/server.mjs</code> 启用试听</div>`;
+      return `<div style="font-size:12px;color:var(--text-dim);padding:6px 0;">静态快照模式：需自行放入本地 WAV 并运行 <code>node demo/server.mjs</code> 后试听</div>`;
     }
 
     function audioUrlAndFallback(key) {
       if (serverOnline && audioAvailable[key]) return { url: `/api/audio/${key}`, fallback: '' };
       if (serverOnline) return { url: '', fallback: '未生成本地对比 WAV（仓库不含音频文件）' };
-      return { url: '', fallback: '通过 node demo/server.mjs 加载本地 WAV' };
+      return { url: '', fallback: '需自行放入本地 WAV 后经 server.mjs 加载' };
     }
 
     function renderAudioCards() {
@@ -3023,13 +3039,13 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
       const anyIgpuAudio = igpuList.some(p => audioAvailable[p.audio.key]);
       const anyGpuAudio = DATA.profiles.some(p => audioAvailable[p.audio.key]);
       const anyCpuAudio = DATA.cpuProfiles.some(p => audioAvailable[p.audio.key]);
-      const noLocalWavMsg = '已连接本地 Demo 服务，未检测到本地对比 WAV（Git 仓库不包含私有或本地生成的音频文件）。上方所有图表与指标均基于同机实测数据，也可在下方实机实验台输入文本实时试听。';
+      const noLocalWavMsg = '已连接本地 Demo 服务，但未检测到本地对比 WAV（Git 仓库不附带音频文件；如需对比试听，请自行生成或放入 .sovitskit/outputs/demo/ 或设置 SOVITSKIT_DEMO_AUDIO_DIR）。也可在底部 Live Lab 配置本机模型后实时合成听声。';
 
       // iGPU audio cards
       const igpuNote = $('audio-offline-note-igpu');
       if (igpuNote) {
         if (!serverOnline) {
-          igpuNote.innerHTML = '当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可启用实机实验台与本地核显 WAV 试听。';
+          igpuNote.innerHTML = '当前为静态快照模式；对比试听需自行生成或放入本地核显 WAV（<code>.sovitskit/outputs/demo/</code> 或 <code>SOVITSKIT_DEMO_AUDIO_DIR</code>）后再启动 <code>node demo/server.mjs</code>，启动服务本身不附带音频文件。';
           igpuNote.style.display = 'block';
         } else if (!anyIgpuAudio) {
           igpuNote.textContent = noLocalWavMsg;
@@ -3053,7 +3069,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
       // GPU audio cards
       const gpuNote = $('audio-offline-note-gpu');
       if (!serverOnline) {
-        gpuNote.innerHTML = '当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可启用实机实验台与本地 WAV 试听。';
+        gpuNote.innerHTML = '当前为静态快照模式；对比试听需自行生成或放入本地 WAV（<code>.sovitskit/outputs/demo/</code> 或 <code>SOVITSKIT_DEMO_AUDIO_DIR</code>）后再启动 <code>node demo/server.mjs</code>，启动服务本身不附带音频文件。';
         gpuNote.style.display = 'block';
       } else if (!anyGpuAudio) {
         gpuNote.textContent = noLocalWavMsg;
@@ -3076,7 +3092,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
       // CPU audio cards
       const cpuNote = $('audio-offline-note-cpu');
       if (!serverOnline) {
-        cpuNote.innerHTML = '当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可启用实机实验台与本地 CPU WAV 试听。';
+        cpuNote.innerHTML = '当前为静态快照模式；对比试听需自行生成或放入本地 CPU WAV（<code>.sovitskit/outputs/demo/</code> 或 <code>SOVITSKIT_DEMO_AUDIO_DIR</code>）后再启动 <code>node demo/server.mjs</code>，启动服务本身不附带音频文件。';
         cpuNote.style.display = 'block';
       } else if (!anyCpuAudio) {
         cpuNote.textContent = noLocalWavMsg;

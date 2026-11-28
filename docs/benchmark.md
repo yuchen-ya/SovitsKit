@@ -37,7 +37,8 @@ CUDA is isolated via `CUDA_VISIBLE_DEVICES=""` and `ggml-vulkan` strictly select
 | Metric | Round 1 PyTorch Frontend (`ggml-ov`, `n=9`) | SovitsKit iGPU Native · SoVITS F32 (`n=9`) | SovitsKit iGPU Native · BF16 (`n=9`) |
 | --- | --- | --- | --- |
 | Configuration | PyTorch/ORT frontend + ggml-vulkan AR + OV SoVITS BF16 (serial) | Zero-PyTorch + ggml-vulkan AR + OV SoVITS F32 + OV BERT BF16 + pipeline overlap | Zero-PyTorch + ggml-vulkan AR + OV SoVITS BF16 + OV BERT BF16 + pipeline overlap |
-| Process Startup (`startupMs`) | 6,833 ms | 2,584 ms | **2,580 ms** (-62.2%) |
+| Process Ready (`startupMs`) | 6,833 ms | 2,584 ms | **2,580 ms** (-62.2%) |
+| Cold Process-to-First-PCM (`startupMs + firstReq`) | 10,609 ms | 4,444 ms | **4,251 ms** (2.58 s ready + 1.67 s first req) |
 | First Request (`firstReqFirstPcmMs`) | 3,777 ms | 1,860 ms | **1,671 ms** |
 | **Warm TTFA P50 / P95** | 685.90 / 792.22 ms | 318.90 / 321.55 ms | **284.23 / 292.78 ms** (-58.6%) |
 | **Warm TTFA Min / Max** | 666.81 / 833.98 ms | 316.82 / 322.34 ms | 281.93 / 293.73 ms |
@@ -48,12 +49,12 @@ CUDA is isolated via `CUDA_VISIBLE_DEVICES=""` and `ggml-vulkan` strictly select
 | Warm Process RSS | 3,703 MiB | 2,672 MiB | **2,498 MiB** (2.44 GiB) |
 | Audio Parity (Tested Sample) | Log-Mel 0.99996 vs F32 (`9e58e88e`) | SoVITS F32 baseline (`d54be9a6`, 0 clipped) | Log-Mel 0.99994 vs F32 (`d746fc41`, 0 clipped) |
 
-### Pure CPU Streaming (0 VRAM, AMD Ryzen 7 9700X 4 threads, 5.40 s output audio)
+### Pure CPU Streaming (0 VRAM, AMD Ryzen 7 9700X 4 threads, `n=4` warm runs, 5.40 s output audio)
 
-| Metric | Official GPT-SoVITS (CPU) | SovitsKit Pure CPU | Delta |
+| Metric | Official GPT-SoVITS (CPU, `n=4`) | SovitsKit Pure CPU (`n=4`) | Delta |
 | --- | --- | --- | --- |
-| Process Startup (`startupMs`) | 5,241 ms | **4,743 ms** | -9.5% (-499 ms) |
-| Warm TTFA (`requestToFirstPcmMs`) | 2,041.3 ms | **1,595.5 ms** (FP32 BERT: 1,547.1 ms) | -21.8% |
+| Process Ready (`startupMs`) | 5,241 ms | **4,743 ms** | -9.5% (-499 ms) |
+| **Warm TTFA P50 / P95** | 1,946.2 / 2,029.2 ms (min 1,905.1 / max 2,041.3) | **1,595.5 / 1,713.9 ms** (FP32 BERT: 1,547.1 ms) | **-18.0%** (FP32: -20.5%) |
 | Warm Total (`totalMs`) | 4,063.2 ms | **3,186.8 ms** (FP32 BERT: 3,181.1 ms) | -21.6% |
 | Real-Time Factor (`1 / RTF`) | 1.33× (RTF 0.7524) | **1.69×** (RTF 0.5902) | +27.1% |
 | Cancel ACK Latency | 192.4 ms | **182.6 ms** | -5.1% |

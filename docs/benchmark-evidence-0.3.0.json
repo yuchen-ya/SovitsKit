@@ -472,19 +472,32 @@
       "label": "Official GPT-SoVITS (Pure CPU, 4 threads)",
       "startupMs": 5241.4,
       "firstReqFirstPcmMs": 3005.7,
-      "warmFirstPcmMs": 2041.3,
+      "warmFirstPcmMs": 1946.2,
       "warmTotalMs": 4063.2,
       "audioSeconds": 5.4,
       "speakerEmbeddingCalls": 2,
       "speakerEmbeddingMs": 415.5,
       "pcmBytes": 345600,
       "pcmSha256": "d49c8de90ba48e7df4b6c0144b3cebd3ec11a6d1013e02d81799d6ec6557656a",
-      "vramMiB": 0
+      "vramMiB": 0,
+      "sampleCount": 4,
+      "firstPcmMs": {
+        "p50": 1946.2,
+        "p95": 2029.24,
+        "min": 1905.1,
+        "max": 2041.3,
+        "samples": [
+          2041.3,
+          1960.9,
+          1905.1,
+          1931.5
+        ]
+      }
     },
     "sovitskit_cpu": {
       "label": "SovitsKit Pure CPU (4 threads, static KV + speaker/ge cache + 22L BERT BF16)",
       "startupMs": 4742.5,
-      "warmFirstPcmMs": 1595.5,
+      "warmFirstPcmMs": 1595.45,
       "warmFirstPcmFp32Ms": 1547.1,
       "warmTotalMs": 3186.8,
       "warmTotalFp32Ms": 3181.1,
@@ -496,7 +509,20 @@
       "waveCorrVsOfficialBf16": 0.99708,
       "waveCorrVsOfficialFp32": 1.0,
       "waveCorrNote": "Waveform correlation 1.0000 in FP32 mode measures linear waveform correlation and does not by itself claim SHA-256 bit-identity.",
-      "vramMiB": 0
+      "vramMiB": 0,
+      "sampleCount": 4,
+      "firstPcmMs": {
+        "p50": 1595.45,
+        "p95": 1713.86,
+        "min": 1585.2,
+        "max": 1734.2,
+        "samples": [
+          1734.2,
+          1592.3,
+          1598.6,
+          1585.2
+        ]
+      }
     }
   },
   "igpuProfiles": {

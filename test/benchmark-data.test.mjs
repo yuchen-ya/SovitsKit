@@ -65,6 +65,30 @@ test('benchmark evidence and demo/data.json recompute identically from published
     assert.equal(evIgpu.firstPcmMs.p50, profile.firstPcmP50);
     assert.equal(evIgpu.firstPcmMs.p95, profile.firstPcmP95);
   }
+
+  assert.ok(Array.isArray(demoData.cpuProfiles) && demoData.cpuProfiles.length >= 2, 'demo/data.json cpuProfiles present');
+  for (const profile of demoData.cpuProfiles) {
+    const samples = profile.samplesFirstPcm;
+    assert.ok(Array.isArray(samples) && samples.length >= 4, `${profile.id} samplesFirstPcm`);
+    assert.equal(profile.sampleCount, samples.length, `${profile.id} sampleCount`);
+    const p50 = percentileLinear(samples, 0.5);
+    const p95 = percentileLinear(samples, 0.95);
+    const min = Math.min(...samples);
+    const max = Math.max(...samples);
+    assert.ok(Math.abs(profile.firstPcmMs - p50) <= 0.05, `${profile.id} firstPcmMs ${profile.firstPcmMs} vs p50 ${p50}`);
+    assert.ok(Math.abs(profile.firstPcmP50 - p50) <= 0.02, `${profile.id} p50 ${profile.firstPcmP50} vs ${p50}`);
+    assert.ok(Math.abs(profile.firstPcmP95 - p95) <= 0.02, `${profile.id} p95 ${profile.firstPcmP95} vs ${p95}`);
+    assert.ok(Math.abs(profile.firstPcmMin - min) <= 0.02, `${profile.id} min ${profile.firstPcmMin} vs ${min}`);
+    assert.ok(Math.abs(profile.firstPcmMax - max) <= 0.02, `${profile.id} max ${profile.firstPcmMax} vs ${max}`);
+
+    const evCpu = evidence.cpuProfiles?.[profile.id];
+    assert.ok(evCpu, `evidence missing cpu profile ${profile.id}`);
+    assert.equal(evCpu.sampleCount, samples.length);
+    assert.deepEqual(evCpu.firstPcmMs.samples, samples);
+    assert.equal(evCpu.firstPcmMs.p50, profile.firstPcmP50);
+    assert.equal(evCpu.firstPcmMs.p95, profile.firstPcmP95);
+    assert.equal(evCpu.warmFirstPcmMs, profile.firstPcmMs);
+  }
 });
 
 test('demo/index.html EMBEDDED_DATA stays synced with demo/data.json, parses cleanly, and avoids overclaimed labels', () => {
@@ -96,6 +120,19 @@ test('demo/index.html EMBEDDED_DATA stays synced with demo/data.json, parses cle
     assert.equal(embedded.igpuProfiles[i].zeroTorch, demoData.igpuProfiles[i].zeroTorch);
     assert.deepEqual(embedded.igpuProfiles[i].samplesFirstPcm, demoData.igpuProfiles[i].samplesFirstPcm);
   }
+
+  assert.ok(Array.isArray(embedded.cpuProfiles), 'EMBEDDED_DATA.cpuProfiles present');
+  assert.equal(embedded.cpuProfiles.length, demoData.cpuProfiles.length);
+  for (let i = 0; i < demoData.cpuProfiles.length; i += 1) {
+    assert.equal(embedded.cpuProfiles[i].id, demoData.cpuProfiles[i].id);
+    assert.equal(embedded.cpuProfiles[i].sampleCount, demoData.cpuProfiles[i].sampleCount);
+    assert.equal(embedded.cpuProfiles[i].firstPcmMs, demoData.cpuProfiles[i].firstPcmMs);
+    assert.equal(embedded.cpuProfiles[i].firstPcmP50, demoData.cpuProfiles[i].firstPcmP50);
+    assert.deepEqual(embedded.cpuProfiles[i].samplesFirstPcm, demoData.cpuProfiles[i].samplesFirstPcm);
+  }
+
+  const release030 = readFileSync('docs/releases/0.3.0.md', 'utf8');
+  assert.doesNotMatch(release030, /\]\(\.\.\//, 'docs/releases/0.3.0.md must use full GitHub blob URLs so links work on GitHub Release pages');
 
   // Verify extracted <script> parses cleanly with zero syntax errors
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
