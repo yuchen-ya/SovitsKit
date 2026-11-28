@@ -18,7 +18,7 @@
       "shortName": "官方原版 (CUDA)",
       "badge": "官方基线",
       "badgeType": "baseline",
-      "color": "#ef4444",
+      "color": "#94a3b8",
       "summary": "上游 e91506f 原版 PyTorch CUDA FP16 + ORT CUDA G2PW，无 TensorRT 与显存生命周期瘦身。",
       "configTags": ["PyTorch FP16", "G2PW CUDA FP32", "BERT 24L CUDA", "无 TRT / 无 Graph", "全权重常驻"],
       "startupMs": 13746,
@@ -112,7 +112,8 @@
         "clipped": 0,
         "logMelCosVsBase": 0.99908,
         "avgSpecCosVsBase": 0.99351,
-        "shaMatch": "32/32 逐位一致 (dd7b568c)"
+        "shaMatch": "32/32 逐位一致 (dd7b568c)",
+        "shortMatch": "32/32 逐位一致"
       },
       "multiSentence": {
         "audioSeconds": 8.62,
@@ -170,7 +171,8 @@
         "clipped": 0,
         "logMelCosVsBase": 0.99908,
         "avgSpecCosVsBase": 0.99351,
-        "shaMatch": "与档位 A 100% 逐位一致 (dd7b568c)"
+        "shaMatch": "与档位 A 100% 逐位一致 (dd7b568c)",
+        "shortMatch": "同档位 A 逐位一致"
       },
       "multiSentence": {
         "audioSeconds": 8.62,
@@ -187,7 +189,7 @@
       "name": "官方 GPT-SoVITS 源码 (纯 CPU)",
       "shortName": "官方原版 (CPU)",
       "badge": "CPU 官方基线",
-      "color": "#ef4444",
+      "color": "#94a3b8",
       "summary": "上游 e91506f 原版 PyTorch CPU，每次请求动态拼接 KV Cache、重复提取说话人特征，无懒导入。",
       "configTags": ["PyTorch CPU FP32", "动态 torch.cat KV", "BERT 24L FP32", "每次重算 SV 特征", "0 VRAM"],
       "startupMs": 5241.4,

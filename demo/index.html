@@ -163,7 +163,7 @@
       font-size: 13px;
       color: var(--text-muted);
     }
-    .switcher-label strong { color: #fca5a5; }
+    .switcher-label strong { color: #cbd5e1; }
     .profile-tabs {
       display: flex;
       flex-wrap: wrap;
@@ -273,14 +273,15 @@
       font-size: 12px;
       color: var(--text-muted);
       display: flex;
+      flex-wrap: wrap;
+      align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 4px 10px;
     }
     .kpi-compare .base {
-      color: #fca5a5;
-      text-decoration: line-through;
-      opacity: 0.85;
+      color: var(--text-muted);
       font-family: var(--mono);
+      white-space: nowrap;
     }
 
     /* Section Grid */
@@ -648,7 +649,7 @@
     tr:hover td { background: rgba(255, 255, 255, 0.02); }
     .hl-good { color: #34d399; font-weight: 700; }
     .hl-cyan { color: #22d3ee; font-weight: 700; }
-    .hl-bad { color: #fca5a5; }
+    .hl-ref { color: var(--text-muted); }
 
     /* npm Quick Start Code Panel */
     .code-box {
@@ -1036,7 +1037,7 @@
       },
       profiles: [
         {
-          id: "official_cuda", name: "官方 GPT-SoVITS 源码 (CUDA)", shortName: "官方原版 (CUDA)", badge: "官方基线", color: "#ef4444",
+          id: "official_cuda", name: "官方 GPT-SoVITS 源码 (CUDA)", shortName: "官方原版 (CUDA)", badge: "官方基线", color: "#94a3b8",
           summary: "上游 e91506f 原版 PyTorch CUDA FP16 + ORT CUDA G2PW，无 TensorRT 与显存生命周期瘦身。",
           startupMs: 13746, firstReqMs: 39413, graphSetupMs: 0,
           firstPcmP50: 166.3, firstPcmP95: 192.41, firstPcmMin: 157.73, firstPcmMax: 205.0,
@@ -1070,7 +1071,7 @@
             { label: "PyTorch 分配器碎片", mib: 58, color: "#eab308" },
             { label: "CUDA / TRT 运行时底噪", mib: 380, color: "#64748b" }
           ],
-          audio: { key: "tier_a", rms: 0.13577, peak: 0.8564, clipped: 0, logMelCosVsBase: 0.99908, shaMatch: "32/32 逐位一致 (dd7b568c)" },
+          audio: { key: "tier_a", rms: 0.13577, peak: 0.8564, clipped: 0, logMelCosVsBase: 0.99908, shaMatch: "32/32 逐位一致 (dd7b568c)", shortMatch: "32/32 逐位一致" },
           samplesFirstPcm: [71.23, 70.78, 72.05, 66.54, 73.72, 78.77, 73.25, 71.28, 66.31, 68.46, 67.31, 64.74, 74.61, 67.74, 67.15, 70.25, 63.00, 66.05, 65.17, 64.74]
         },
         {
@@ -1089,13 +1090,13 @@
             { label: "PyTorch 分配器碎片", mib: 30, color: "#eab308" },
             { label: "CUDA / TRT 运行时底噪", mib: 331, color: "#64748b" }
           ],
-          audio: { key: "tier_b", rms: 0.13577, peak: 0.8564, clipped: 0, logMelCosVsBase: 0.99908, shaMatch: "与档位 A 100% 逐位一致 (dd7b568c)" },
+          audio: { key: "tier_b", rms: 0.13577, peak: 0.8564, clipped: 0, logMelCosVsBase: 0.99908, shaMatch: "与档位 A 100% 逐位一致 (dd7b568c)", shortMatch: "同档位 A 逐位一致" },
           samplesFirstPcm: [84.57, 87.99, 88.40, 87.99, 86.04, 85.25, 87.70, 93.61, 89.78, 90.67, 90.97, 87.63, 86.52, 83.15, 86.81, 88.40, 83.18, 86.58, 87.99, 87.52]
         }
       ],
       cpuProfiles: [
         {
-          id: "official_cpu", name: "官方 GPT-SoVITS 源码 (纯 CPU)", shortName: "官方原版 (CPU)", badge: "CPU 官方基线", color: "#ef4444",
+          id: "official_cpu", name: "官方 GPT-SoVITS 源码 (纯 CPU)", shortName: "官方原版 (CPU)", badge: "CPU 官方基线", color: "#94a3b8",
           startupMs: 5241.4, firstReqMs: 3005.7, firstPcmMs: 2041.3, totalMs: 4063.2,
           audioSeconds: 5.4, rtf: 0.7524, realtimeFactor: 1.33, cancelAckMs: 192.4,
           speakerEmbeddingCalls: 2, speakerEmbeddingMs: 415.5, vramMiB: 0, rssLoadedMiB: 3250, rssWarmMiB: 4450,
@@ -1228,8 +1229,8 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
             <span class="kpi-unit">ms</span>
           </div>
           <div class="kpi-compare">
-            <span>P95: ${cur.firstPcmP95.toFixed(1)} ms · max ${cur.firstPcmMax.toFixed(1)} ms</span>
-            <span class="base">官方 ${base.firstPcmP50.toFixed(1)} ms</span>
+            <span>P95 ${cur.firstPcmP95.toFixed(1)} ms · max ${cur.firstPcmMax.toFixed(1)} ms</span>
+            <span class="base">官方基线 ${base.firstPcmP50.toFixed(1)} ms</span>
           </div>
         </div>
 
@@ -1244,7 +1245,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
           </div>
           <div class="kpi-compare">
             <span>实时倍率 <strong>${cur.realtimeFactor.toFixed(1)}×</strong> (RTF ${cur.rtfP50.toFixed(4)})</span>
-            <span class="base">官方 ${base.totalP50.toFixed(1)} ms</span>
+            <span class="base">官方基线 ${base.totalP50.toFixed(1)} ms</span>
           </div>
         </div>
 
@@ -1259,7 +1260,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
           </div>
           <div class="kpi-compare">
             <span>Torch Reserved ${cur.torchReservedMiB.toFixed(0)} MiB</span>
-            <span class="base">官方 ${base.vramWarmDeltaMiB} MiB</span>
+            <span class="base">官方基线 ${base.vramWarmDeltaMiB} MiB</span>
           </div>
         </div>
 
@@ -1274,7 +1275,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
           </div>
           <div class="kpi-compare">
             <span>取消确认 ${cur.cancelAckMs.toFixed(2)} ms · 0 削波</span>
-            <span style="color:#a7f3d0;">${cur.audio.shaMatch.split(' ')[0]}</span>
+            <span style="color:#a7f3d0;white-space:nowrap;">${cur.audio.shortMatch || 'SHA256 一致'}</span>
           </div>
         </div>
       `;
@@ -1301,7 +1302,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
                 <span style="${p.id === selectedId ? 'color:#fff' : 'color:#cbd5e1'}">${p.shortName}</span>
                 ${p.id === selectedId ? '<span class="tab-badge" style="background:rgba(16,185,129,0.2);color:#6ee7b7;">当前对比</span>' : ''}
               </div>
-              <div class="vram-total" style="color:${p.id === 'official_cuda' ? '#fca5a5' : '#6ee7b7'}">
+              <div class="vram-total" style="color:${p.id === 'official_cuda' ? '#cbd5e1' : '#6ee7b7'}">
                 +${p.vramWarmDeltaMiB} MiB <span style="font-size:11.5px;color:#94a3b8;font-weight:500;">(${diff} · 峰值 +${p.vramPeakDeltaMiB})</span>
               </div>
             </div>
@@ -1572,7 +1573,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
 
       $('race-summary').innerHTML =
         `当 <strong>${cur.shortName}</strong> 在 <span style="color:#34d399;font-family:var(--mono);">${cur.totalP50.toFixed(0)} ms</span> 全部合成完 4.96s 音频时，` +
-        `官方 GPT-SoVITS 才刚吐出首包不久（进度仅 <strong>${Math.round((cur.totalP50 / base.totalP50) * 100)}%</strong>）。`;
+        `相同时间点下官方基线已完成约 <strong>${Math.round((cur.totalP50 / base.totalP50) * 100)}%</strong>（整句参考耗时 ${base.totalP50.toFixed(0)} ms）。`;
       updateRaceVisual('.gpu-race-lane', 'race-clock', 'rw-', 'rs-', 'rc-', 'rt-', maxT, maxT);
     }
 
@@ -1620,11 +1621,11 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
           <tr><th>核心性能 / 资源指标</th>${cols}</tr>
         </thead>
         <tbody>
-          ${row('暖态常驻显存增量 (nvidia-smi)', p => `<td class="mono ${p.id==='sovitskit_tier_b'?'hl-cyan':p.id==='sovitskit_tier_a'?'hl-good':'hl-bad'}">+${p.vramWarmDeltaMiB} MiB</td>`)}
+          ${row('暖态常驻显存增量 (nvidia-smi)', p => `<td class="mono ${p.id==='sovitskit_tier_b'?'hl-cyan':p.id==='sovitskit_tier_a'?'hl-good':'hl-ref'}">+${p.vramWarmDeltaMiB} MiB</td>`)}
           ${row('加载空载显存增量 (loadedIdle)', p => `<td class="mono">+${p.vramLoadedDeltaMiB} MiB</td>`)}
           ${row('运行峰值显存增量 (peakDelta)', p => `<td class="mono">+${p.vramPeakDeltaMiB} MiB</td>`)}
           ${row('PyTorch 暖态 Allocated / Reserved', p => `<td class="mono">${p.torchAllocatedMiB.toFixed(0)} / ${p.torchReservedMiB.toFixed(0)} MiB</td>`)}
-          ${row('暖首包延迟 TTFA (P50 / P95)', p => `<td class="mono ${p.firstPcmP50 < 75 ? 'hl-good' : p.firstPcmP50 < 95 ? 'hl-cyan' : 'hl-bad'}">${p.firstPcmP50.toFixed(2)} / ${p.firstPcmP95.toFixed(2)} ms</td>`)}
+          ${row('暖首包延迟 TTFA (P50 / P95)', p => `<td class="mono ${p.firstPcmP50 < 75 ? 'hl-good' : p.firstPcmP50 < 95 ? 'hl-cyan' : 'hl-ref'}">${p.firstPcmP50.toFixed(2)} / ${p.firstPcmP95.toFixed(2)} ms</td>`)}
           ${row('整句合成耗时 (P50 / P95)', p => `<td class="mono">${p.totalP50.toFixed(2)} / ${p.totalP95.toFixed(2)} ms</td>`)}
           ${row('实时倍率 (1 / RTF)', p => `<td class="mono ${p.realtimeFactor > 20 ? 'hl-good' : ''}">${p.realtimeFactor.toFixed(1)}× (RTF ${p.rtfP50.toFixed(4)})</td>`)}
           ${row('冷启动到 Ready (startupMs)', p => `<td class="mono">${(p.startupMs/1000).toFixed(2)} s</td>`)}
@@ -1656,7 +1657,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
           </div>
           <div class="kpi-compare">
             <span>FP32 模式下 ${opt.firstPcmFp32Ms.toFixed(0)} ms (-24.2%)</span>
-            <span class="base">官方 ${base.firstPcmMs.toFixed(0)} ms</span>
+            <span class="base">官方基线 ${base.firstPcmMs.toFixed(0)} ms</span>
           </div>
         </div>
 
@@ -1671,13 +1672,13 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
           </div>
           <div class="kpi-compare">
             <span>实时倍率 <strong>${opt.realtimeFactor.toFixed(2)}×</strong> (RTF ${opt.rtf.toFixed(3)})</span>
-            <span class="base">官方 ${base.totalMs.toFixed(0)} ms</span>
+            <span class="base">官方基线 ${base.totalMs.toFixed(0)} ms</span>
           </div>
         </div>
 
         <div class="kpi-card" style="--card-accent:#f59e0b">
           <div class="kpi-head">
-            <span>说话人特征重算开销 (SV)</span>
+            <span>说话人特征提取开销 (SV)</span>
             <span class="kpi-delta">-100% (-416ms)</span>
           </div>
           <div class="kpi-main">
@@ -1686,7 +1687,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
           </div>
           <div class="kpi-compare">
             <span>跨请求复用 sv_emb + ge</span>
-            <span class="base">官方 ${base.speakerEmbeddingMs.toFixed(0)} ms (2次/句)</span>
+            <span class="base">官方基线 ${base.speakerEmbeddingMs.toFixed(0)} ms</span>
           </div>
         </div>
 
@@ -1701,7 +1702,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
           </div>
           <div class="kpi-compare">
             <span>进程 RSS ${(opt.rssWarmMiB/1024).toFixed(2)} GiB</span>
-            <span style="color:#a7f3d0;">相关 ${opt.audio.waveCorr.toFixed(4)}</span>
+            <span style="color:#a7f3d0;white-space:nowrap;">相关 ${opt.audio.waveCorr.toFixed(4)}</span>
           </div>
         </div>
       `;
@@ -1722,14 +1723,14 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
                 <span class="tab-dot" style="background:${p.color}"></span>
                 <span>${p.shortName}</span>
               </div>
-              <div class="vram-total" style="color:${p.id==='official_cpu'?'#fca5a5':'#6ee7b7'}">
+              <div class="vram-total" style="color:${p.id==='official_cpu'?'#cbd5e1':'#6ee7b7'}">
                 ${p.totalMs.toFixed(0)} ms <span style="font-size:11.5px;color:#94a3b8;font-weight:500;">(${diff} · ${p.realtimeFactor.toFixed(2)}× 实时)</span>
               </div>
             </div>
             <div class="vram-track">
               <div class="vram-seg" style="width:${wGpt.toFixed(1)}%;background:#3b82f6;" title="GPT AR: ${b.gptArMs}ms">GPT ${b.gptArMs.toFixed(0)}</div>
               <div class="vram-seg" style="width:${wSov.toFixed(1)}%;background:#10b981;" title="SoVITS: ${b.sovitsMs}ms">SoVITS ${b.sovitsMs.toFixed(0)}</div>
-              ${b.speakerMs > 0 ? `<div class="vram-seg" style="width:${wSpk.toFixed(1)}%;background:#ef4444;" title="说话人重复编码: ${b.speakerMs}ms">SV ${b.speakerMs.toFixed(0)}</div>` : ''}
+              ${b.speakerMs > 0 ? `<div class="vram-seg" style="width:${wSpk.toFixed(1)}%;background:#a855f7;" title="说话人特征提取: ${b.speakerMs}ms">SV ${b.speakerMs.toFixed(0)}</div>` : ''}
               <div class="vram-seg" style="width:${wFr.toFixed(1)}%;background:#f59e0b;" title="文本前端+IPC: ${b.frontendOtherMs}ms">${wFr > 7 ? b.frontendOtherMs.toFixed(0) : ''}</div>
             </div>
           </div>
@@ -1739,15 +1740,15 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
       $('cpu-phase-legend').innerHTML = [
         { label: "GPT AR 自回归", color: "#3b82f6" },
         { label: "SoVITS 声码器", color: "#10b981" },
-        { label: "说话人特征重算 (官方每句 2×)", color: "#ef4444" },
+        { label: "说话人特征提取 (基线每句 2×)", color: "#a855f7" },
         { label: "文本前端 (G2PW/BERT) + IPC", color: "#f59e0b" }
       ].map(i => `<span class="legend-item"><span class="legend-swatch" style="background:${i.color}"></span>${i.label}</span>`).join('');
 
       // Sub-bars for TTFA / Startup
       const rows = [
-        { name: "官方原版 (CPU) · 暖首包 TTFA", val: base.firstPcmMs, max: 5500, color: "#ef4444" },
+        { name: "官方原版 (CPU) · 暖首包 TTFA", val: base.firstPcmMs, max: 5500, color: "#94a3b8" },
         { name: "SovitsKit (纯 CPU) · 暖首包 TTFA", val: opt.firstPcmMs, max: 5500, color: "#10b981", tag: `-${ttfaSavedPct}%` },
-        { name: "官方原版 (CPU) · 进程冷启动", val: base.startupMs, max: 5500, color: "#f87171" },
+        { name: "官方原版 (CPU) · 进程冷启动", val: base.startupMs, max: 5500, color: "#64748b" },
         { name: "SovitsKit (纯 CPU) · 进程冷启动", val: opt.startupMs, max: 5500, color: "#06b6d4", tag: `-${((1 - opt.startupMs / base.startupMs) * 100).toFixed(1)}%` }
       ];
       $('cpu-metric-bars').innerHTML = rows.map(r => `
@@ -1797,7 +1798,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
       updateRaceVisual('.cpu-race-lane', 'cpu-race-clock', 'crw-', 'crs-', 'crc-', 'crt-', maxT, maxT);
 
       // CPU Table
-      const row = (label, a, b, cls = 'hl-good') => `<tr><td>${label}</td><td class="mono hl-bad">${a}</td><td class="mono ${cls}">${b}</td></tr>`;
+      const row = (label, a, b, cls = 'hl-good') => `<tr><td>${label}</td><td class="mono hl-ref">${a}</td><td class="mono ${cls}">${b}</td></tr>`;
       $('full-table-cpu').innerHTML = `
         <thead>
           <tr><th>纯 CPU 核心指标 (Ryzen 7 9700X · 4 threads)</th><th style="color:${base.color}">${base.shortName}</th><th style="color:${opt.color}">${opt.shortName}</th></tr>
