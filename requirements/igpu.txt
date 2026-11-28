@@ -1,0 +1,8 @@
+# Install the matching Torch wheels from the official CPU index FIRST; see developer-setup.md.
+# Windows cp311 iGPU heterogeneous runtime: ggml-vulkan GPT (native DLLs) + OpenVINO SoVITS + CPU PyTorch frontend.
+-r runtime-zh.txt
+torch==2.9.1
+torchaudio==2.9.1
+onnxruntime==1.23.2
+openvino==2026.4.1
+onnx==1.21.0

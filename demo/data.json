@@ -1,16 +1,17 @@
 {
   "meta": {
     "packageName": "sovitskit",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "hardwareGpu": "NVIDIA GeForce RTX 5080 (16 GB) · AMD Ryzen 7 9700X (4 threads)",
     "hardwareCpu": "AMD Ryzen 7 9700X · Pure CPU (4 threads · 0 VRAM)",
+    "hardwareIgpu": "AMD Radeon(TM) Graphics (2-CU RDNA 2 核显) · AMD Ryzen 7 9700X (4 threads) · 0 独显占用",
     "model": "GPT-SoVITS V2ProPlus（同模型权重 · 同参考音频 · 零声学量化）",
     "upstreamCommit": "e91506f1fba265e1841617c3042a1573206a7351",
     "targetText": "早上好，今天也要打起精神，一起把接下来的事情做好吧。",
     "multiSentenceText": "早上好，今天也要打起精神。接下来我们把模型显存压缩到位。最后再确认一下音频完全无损吧！",
     "params": "zh · streaming=true · seed=9001 · topK=5 · topP=0.8 · temperature=0.7",
     "recordedDate": "2026-11-28",
-    "evidencePath": "docs/benchmark-evidence-0.2.0.json"
+    "evidencePath": "docs/benchmark-evidence-0.3.0.json"
   },
   "profiles": [
     {
@@ -538,6 +539,229 @@
       "title": "BERT 22 层剪枝 + 懒导入重模块",
       "gain": "-499 ms 冷启动",
       "detail": "跳过未使用的第 23/24 层与 LM Head，并推迟 BigVGAN / peft / librosa 导入，启动更快、常驻内存更低。"
+    }
+  ],
+  "igpuProfiles": [
+    {
+      "id": "igpu_native_bf16",
+      "name": "核显原生 · BF16 + 双流水线 (Zero-PyTorch)",
+      "shortName": "核显原生 · BF16 (推荐)",
+      "badge": "Zero-PyTorch · 0 独显",
+      "badgeType": "recommended",
+      "color": "#10b981",
+      "summary": "物理无 PyTorch 轻量运行时（7 个依赖包）：C++ ggml-vulkan 24 层核显常驻 GPT AR + 单 ov.Core() 托管 G2PW/22L BERT/SoVITS BF16 + 双设备流水线并行重叠（n=9 暖样本）。",
+      "configTags": [
+        "Zero-PyTorch",
+        "ggml-vulkan 核显 AR",
+        "OpenVINO BF16 声码器",
+        "双设备流水线重叠",
+        "0 MiB 独显"
+      ],
+      "sampleCount": 9,
+      "startupMs": 2580.35,
+      "firstReqMs": 1671.03,
+      "firstPcmP50": 284.23,
+      "firstPcmP95": 292.78,
+      "firstPcmMin": 281.93,
+      "firstPcmMax": 293.73,
+      "totalP50": 976.15,
+      "totalP95": 989.13,
+      "audioSeconds": 5.11,
+      "rtfP50": 0.191,
+      "realtimeFactor": 5.24,
+      "cancelAckMs": 55.74,
+      "dgpuVramMiB": 0,
+      "igpuMemMiB": 175.1,
+      "rssReadyMiB": 2498.8,
+      "rssWarmMiB": 2497.7,
+      "zeroTorch": true,
+      "pipelineOverlap": true,
+      "overlapSavedMs": 142.3,
+      "igpuDevice": "AMD Radeon(TM) Graphics",
+      "ovSovitsPrecision": "bf16",
+      "ovBertPrecision": "bf16",
+      "phaseBreakdown": {
+        "frontendMs": 50.31,
+        "bertMs": 32.04,
+        "gptPrefillMs": 170.15,
+        "gptArMs": 715.61,
+        "sovitsMs": 356.75
+      },
+      "audio": {
+        "key": "igpu_native_bf16",
+        "rms": 0.13517,
+        "peak": 0.9172,
+        "clipped": 0,
+        "logMelCosVsF32": 0.99994,
+        "pcmSha256": "d746fc41ef2015152338aff9fde2392681c5e5e951cdbe528103227aefc60450",
+        "label": "5.11s · 相对 F32 Log-Mel 余弦 0.99994 · 0 削波 (d746fc41)"
+      },
+      "samplesFirstPcm": [
+        284.23,
+        281.93,
+        282.02,
+        283.03,
+        286.61,
+        282.83,
+        293.73,
+        291.36,
+        284.48
+      ]
+    },
+    {
+      "id": "igpu_native_f32",
+      "name": "核显原生 · SoVITS FP32 (Zero-PyTorch · BERT BF16)",
+      "shortName": "核显原生 · SoVITS F32",
+      "badge": "SoVITS FP32 参考",
+      "badgeType": "memory",
+      "color": "#06b6d4",
+      "summary": "与 BF16 相同的零 PyTorch 核显原生架构，SoVITS 声码器保持 FP32（BERT 为 BF16），整句 1,139 ms（4.49× 实时），0 MiB 独显占用（n=9 暖样本）。",
+      "configTags": [
+        "Zero-PyTorch",
+        "ggml-vulkan 核显 AR",
+        "OpenVINO SoVITS F32",
+        "双设备流水线重叠",
+        "0 MiB 独显"
+      ],
+      "sampleCount": 9,
+      "startupMs": 2583.63,
+      "firstReqMs": 1859.88,
+      "firstPcmP50": 318.9,
+      "firstPcmP95": 321.55,
+      "firstPcmMin": 316.82,
+      "firstPcmMax": 322.34,
+      "totalP50": 1139.25,
+      "totalP95": 1141.73,
+      "audioSeconds": 5.11,
+      "rtfP50": 0.223,
+      "realtimeFactor": 4.49,
+      "cancelAckMs": 64.61,
+      "dgpuVramMiB": 0,
+      "igpuMemMiB": 175.1,
+      "rssReadyMiB": 2672.4,
+      "rssWarmMiB": 2672.1,
+      "zeroTorch": true,
+      "pipelineOverlap": true,
+      "overlapSavedMs": 142.3,
+      "igpuDevice": "AMD Radeon(TM) Graphics",
+      "ovSovitsPrecision": "f32",
+      "ovBertPrecision": "bf16",
+      "phaseBreakdown": {
+        "frontendMs": 50.2,
+        "bertMs": 31.32,
+        "gptPrefillMs": 170.78,
+        "gptArMs": 720.79,
+        "sovitsMs": 549.68
+      },
+      "audio": {
+        "key": "igpu_native_f32",
+        "rms": 0.13529,
+        "peak": 0.9121,
+        "clipped": 0,
+        "logMelCosVsF32": 1.0,
+        "pcmSha256": "d54be9a6d8d16a2df007f178bd4c17ff79684afbfee6c2a7600dcfa97efd9817",
+        "label": "5.11s · SoVITS FP32 基准 · 0 削波 (d54be9a6)"
+      },
+      "samplesFirstPcm": [
+        322.34,
+        316.86,
+        318.36,
+        319.71,
+        317.61,
+        319.7,
+        320.37,
+        316.82,
+        318.9
+      ]
+    },
+    {
+      "id": "igpu_r1_bf16",
+      "name": "Round 1 过渡版 · 核显 + PyTorch 前端",
+      "shortName": "Round 1 过渡版 (PyTorch)",
+      "badge": "演进对照",
+      "badgeType": "baseline",
+      "color": "#94a3b8",
+      "summary": "Round 1 异构版（ggml-vulkan GPT + OpenVINO SoVITS，仍保留 PyTorch + transformers + ORT 前端），作为 Round 2 去 PyTorch 改造的直接演进对照（n=9 暖样本）。",
+      "configTags": [
+        "保留 PyTorch/ORT 前端",
+        "ggml-vulkan 核显 AR",
+        "OpenVINO BF16 声码器",
+        "串行无重叠",
+        "0 MiB 独显"
+      ],
+      "sampleCount": 9,
+      "startupMs": 6832.74,
+      "firstReqMs": 3776.72,
+      "firstPcmP50": 685.9,
+      "firstPcmP95": 792.22,
+      "firstPcmMin": 666.81,
+      "firstPcmMax": 833.98,
+      "totalP50": 1441.37,
+      "totalP95": 1625.67,
+      "audioSeconds": 5.4,
+      "rtfP50": 0.2669,
+      "realtimeFactor": 3.75,
+      "cancelAckMs": 255.66,
+      "dgpuVramMiB": 0,
+      "igpuMemMiB": 175.1,
+      "rssReadyMiB": 3707.0,
+      "rssWarmMiB": 3703.3,
+      "zeroTorch": false,
+      "pipelineOverlap": false,
+      "overlapSavedMs": 0,
+      "igpuDevice": "AMD Radeon(TM) Graphics",
+      "ovSovitsPrecision": "bf16",
+      "ovBertPrecision": "bf16",
+      "phaseBreakdownIsEstimate": true,
+      "phaseBreakdown": {
+        "frontendMs": 240.0,
+        "bertMs": 160.0,
+        "gptPrefillMs": 170.0,
+        "gptArMs": 555.0,
+        "sovitsMs": 316.4
+      },
+      "audio": {
+        "key": "igpu_r1_bf16",
+        "rms": 0.13636,
+        "peak": 0.8692,
+        "clipped": 0,
+        "logMelCosVsF32": 0.99996,
+        "pcmSha256": "9e58e88ed53e06947e4fe1dd6cd2725be7cccfbbbf478535c777373a3d723e56",
+        "label": "5.40s · Round 1 演进对照 · 0 削波 (9e58e88e)"
+      },
+      "samplesFirstPcm": [
+        833.98,
+        685.9,
+        689.69,
+        697.34,
+        729.57,
+        666.81,
+        685.86,
+        678.84,
+        673.76
+      ]
+    }
+  ],
+  "igpuOptimizations": [
+    {
+      "title": "C++ ggml-vulkan 核显常驻 GPT AR 引擎",
+      "gain": "4.6 ms/tok · 0 独显",
+      "detail": "24 层 POST-NORM Transformer FP16 权重与 KV Cache（共 175 MiB）100% 驻留 AMD 2-CU 核显，严格锁定 GGML_BACKEND_DEVICE_TYPE_IGPU 并屏蔽隐式 Vulkan 叠加层。"
+    },
+    {
+      "title": "单 ov.Core() 统一托管 G2PW + 22L BERT + SoVITS",
+      "gain": "0 ORT · 0 transformers",
+      "detail": "将 G2PW、22 层 BERT 与 SoVITS 声码器全部导出为 OpenVINO IR/ONNX，共享单一 OpenVINO 实例与磁盘编译缓存，彻底移除多框架内存重复占用。"
+    },
+    {
+      "title": "Zero-PyTorch 物理无 PyTorch 原生常驻运行时",
+      "gain": "-1.84 GiB RSS · 2.65× 启动",
+      "detail": "纯 NumPy 实现 WordPiece 分词、G2P、SinePos 与 SOLA 拼片，全栈仅 7 个轻量包；冷启动降至 2.58 s，常驻内存降至 2.44 GiB，取消响应 55.7 ms。"
+    },
+    {
+      "title": "双设备流水线并行重叠 (AMD 核显 AR + CPU SoVITS)",
+      "gain": "-142 ms · 串行一致",
+      "detail": "CPU 渲染第 k 片声码器的同时，核显线程已并行解码第 k+1 片语义 token 并异步预取下句 BERT；整句提速 12.7%，已测样本输出波形与串行逐字节一致。"
     }
   ]
 }

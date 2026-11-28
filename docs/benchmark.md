@@ -1,10 +1,10 @@
 # Performance & Measurement Protocol
 
-## 1. Verified Reference Benchmarks (0.2.0)
+## 1. Verified Reference Benchmarks (0.3.0)
 
-Recorded on a **single standalone Windows x64 host** (**NVIDIA GeForce RTX 5080 16 GB, driver 616.92 + AMD Ryzen 7 9700X, 4 threads**) using **GPT-SoVITS V2ProPlus** (upstream commit `e91506f1fba265e1841617c3042a1573206a7351`), identical weights and reference audio, **zero acoustic quantization** (`zh`, `streaming=true`, `seed=9001`, `topK=5`, `topP=0.8`, `temperature=0.7`).
+Recorded on a **single standalone Windows x64 host** (**NVIDIA GeForce RTX 5080 16 GB, driver 616.92 + AMD Ryzen 7 9700X, 4 threads + integrated 2-CU AMD Radeon(TM) Graphics**) using **GPT-SoVITS V2ProPlus** (upstream commit `e91506f1fba265e1841617c3042a1573206a7351`), identical weights and reference audio, **zero acoustic quantization** (`zh`, `streaming=true`, `seed=9001`, `topK=5`, `topP=0.8`, `temperature=0.7`).
 
-- **Sanitized raw verification data**: [benchmark-evidence-0.2.0.json](benchmark-evidence-0.2.0.json) publishes the exact per-run raw sample arrays (`n=100` official CUDA, `n=20` Tier A/B), NVML milestones, PyTorch byte counters, and PCM SHA-256 digests without private audio files.
+- **Sanitized raw verification data**: [benchmark-evidence-0.3.0.json](benchmark-evidence-0.3.0.json) (and archived [benchmark-evidence-0.2.0.json](benchmark-evidence-0.2.0.json)) publishes the exact per-run raw sample arrays (`n=100` official CUDA, `n=20` Tier A/B, `n=9` iGPU native/R1), NVML/RSS milestones, PyTorch byte counters, and PCM SHA-256 digests without private audio files.
 - **Percentile method**: All P50 / P95 statistics use linear interpolation (`idx = (n - 1) * q` on sorted samples) and are verified programmatically against `demo/data.json` by `test/benchmark-data.test.mjs`.
 - **Scope disclaimers**:
   - All VRAM deltas are **single-host RTX 5080 WDDM whole-GPU `nvidia-smi` deltas** against pre-run idle median; they were **not** co-run with other GPU workloads (LLMs, games, or concurrent renderers). Startup/first-request peaks are reported separately from warm steady-state deltas.
@@ -29,6 +29,24 @@ Recorded on a **single standalone Windows x64 host** (**NVIDIA GeForce RTX 5080 
 | Torch Allocated / Reserved / Peak | — / — / 1,410.3 MiB peak | 685.8 / 744.0 / 694.8 MiB | 104.1 / 134.0 / 113.2 MiB |
 | Multi-Sentence (8.62 s audio) | — | 79.5 ms TTFA / 344.0 ms total (RTF 0.0399) | 90.8 ms TTFA / 354.6 ms total (RTF 0.0411) |
 | Audio Parity (Tested Samples) | Baseline (`9c04f515`) | Log-Mel Cos 0.9991 vs official; 32/32 self-consistent (`dd7b568c`) | Log-Mel Cos 0.9991 vs official; matches Tier A SHA-256 on tested 32+3 samples (`dd7b568c`) |
+
+### Integrated GPU Streaming — Zero-PyTorch Native (`n=9` warm runs, AMD Ryzen 7 9700X 2-CU iGPU, 0 MiB dGPU VRAM)
+
+CUDA is isolated via `CUDA_VISIBLE_DEVICES=""` and `ggml-vulkan` strictly selects `GGML_BACKEND_DEVICE_TYPE_IGPU` (refusing discrete GPUs). `igpu_native_bf16` and `igpu_native_f32` run in a PyTorch-free Python 3.11 environment (`requirements/igpu-native.txt`, 7 packages).
+
+| Metric | Round 1 PyTorch Frontend (`ggml-ov`, `n=9`) | SovitsKit iGPU Native · SoVITS F32 (`n=9`) | SovitsKit iGPU Native · BF16 (`n=9`) |
+| --- | --- | --- | --- |
+| Configuration | PyTorch/ORT frontend + ggml-vulkan AR + OV SoVITS BF16 (serial) | Zero-PyTorch + ggml-vulkan AR + OV SoVITS F32 + OV BERT BF16 + pipeline overlap | Zero-PyTorch + ggml-vulkan AR + OV SoVITS BF16 + OV BERT BF16 + pipeline overlap |
+| Process Startup (`startupMs`) | 6,833 ms | 2,584 ms | **2,580 ms** (-62.2%) |
+| First Request (`firstReqFirstPcmMs`) | 3,777 ms | 1,860 ms | **1,671 ms** |
+| **Warm TTFA P50 / P95** | 685.90 / 792.22 ms | 318.90 / 321.55 ms | **284.23 / 292.78 ms** (-58.6%) |
+| **Warm TTFA Min / Max** | 666.81 / 833.98 ms | 316.82 / 322.34 ms | 281.93 / 293.73 ms |
+| **Warm Total P50 / P95** | 1,441.37 / 1,625.67 ms | 1,139.25 / 1,141.73 ms | **976.15 / 989.13 ms** |
+| Output Audio / Real-Time Factor | 5.40 s · 3.75× (RTF 0.2669) | 5.11 s · 4.49× (RTF 0.2230) | 5.11 s · **5.24×** (RTF 0.1910) |
+| Cancel ACK Latency | 255.7 ms | 64.6 ms | **55.7 ms** |
+| **Discrete GPU VRAM Δ / iGPU UMA** | 0 MiB dGPU / 175.1 MiB iGPU | **0 MiB dGPU** / 175.1 MiB iGPU | **0 MiB dGPU** / 175.1 MiB iGPU |
+| Warm Process RSS | 3,703 MiB | 2,672 MiB | **2,498 MiB** (2.44 GiB) |
+| Audio Parity (Tested Sample) | Log-Mel 0.99996 vs F32 (`9e58e88e`) | SoVITS F32 baseline (`d54be9a6`, 0 clipped) | Log-Mel 0.99994 vs F32 (`d746fc41`, 0 clipped) |
 
 ### Pure CPU Streaming (0 VRAM, AMD Ryzen 7 9700X 4 threads, 5.40 s output audio)
 

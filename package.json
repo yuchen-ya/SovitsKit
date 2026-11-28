@@ -1,7 +1,7 @@
 {
   "name": "sovitskit",
-  "version": "0.2.0",
-  "description": "Windows developer SDK/CLI and local PCM streaming service for user-supplied GPT-SoVITS models",
+  "version": "0.3.0",
+  "description": "Windows developer SDK/CLI and local PCM streaming service for GPT-SoVITS (TensorRT GPU, Zero-PyTorch iGPU, Pure CPU & supervised daemon)",
   "author": "yuchen-ya",
   "keywords": [
     "gpt-sovits",
@@ -43,6 +43,7 @@
     "patches/gpt-sovits-e91506f1.patch",
     "scripts/prepare-runtime.ps1",
     "scripts/apply-upstream-patch.py",
+    "scripts/service-windows.ps1",
     "licenses/*.txt",
     "THIRD_PARTY_NOTICES.md",
     "docs/benchmark.md",
@@ -58,7 +59,7 @@
     "requirements/README.md",
     "docs/developer-setup.md",
     "docs/models.md",
-    "docs/releases/0.2.0.md",
+    "docs/releases/0.3.0.md",
     "requirements/cpu-inputs.sources.json",
     "requirements/gpu-inputs.sources.json",
     "scripts/fetch-inputs.mjs"

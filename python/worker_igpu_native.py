@@ -1,0 +1,656 @@
+"""SovitsKit MIT zero-PyTorch native iGPU worker (ggml-vulkan GPT AR + OpenVINO 22L BERT/G2PW/SoVITS).
+
+Private process protocol: identical JSONL stdin/stdout contract to python/worker.py.
+Hard guarantee: zero torch, zero transformers, zero onnxruntime imports in process.
+"""
+import base64
+import contextlib
+import json
+import math
+import os
+from pathlib import Path
+import queue
+import sys
+import threading
+import time
+import traceback
+
+protocol = sys.stdout
+
+
+class RequestCancelled(BaseException):
+    """Cooperative cancellation exception."""
+
+
+def _process_rss_mib():
+    try:
+        import psutil
+        return round(psutil.Process().memory_info().rss / (1024.0 * 1024.0), 2)
+    except Exception:
+        return None
+
+
+def emit(event, **fields):
+    protocol.write(json.dumps(dict(event=event, **fields), ensure_ascii=False) + "\n")
+    protocol.flush()
+
+
+def assert_zero_torch_runtime():
+    forbidden = [mod for mod in ("torch", "transformers", "onnxruntime") if mod in sys.modules]
+    if forbidden:
+        raise AssertionError(f"Zero-PyTorch native worker imported forbidden modules: {forbidden}")
+
+
+def resolve_ov_threads(config):
+    raw = config.get("ovThreads")
+    if raw is None or raw == "":
+        raw = config.get("threads")
+    return max(1, int(raw or 4))
+
+
+def resolve_gpt_prefill_device(config):
+    pref = str(config.get("gptPrefillDevice") or "igpu").strip().lower()
+    if pref not in ("igpu", "cpu"):
+        raise ValueError(f"Unsupported gptPrefillDevice={pref!r}; expected 'igpu' or 'cpu'")
+    return pref
+
+
+def synthesize_sentence_streaming(
+    *,
+    ar_runner,
+    sovits,
+    all_phones,
+    all_bert,
+    sentence_phones,
+    prompt_semantic,
+    ge,
+    ge512,
+    seed,
+    top_k,
+    top_p,
+    temperature,
+    streaming=True,
+    pipeline_overlap=True,
+    overlap_length=2,
+    min_chunk_length=16,
+    fragment_interval=0.3,
+    check_cancel=None,
+    profile=None,
+    prefill_fn=None,
+    defer_overlap_after_first_chunk=False,
+):
+    """Stream mono PCM16 chunks for a single sentence with optional iGPU/CPU pipeline overlap.
+
+    When pipeline_overlap=True and streaming=True:
+      - Producer thread runs GgmlArRunner on AMD iGPU (Vulkan1), generating chunk k+1 tokens.
+      - Main consumer thread runs OvSovitsNative on OpenVINO CPU, synthesizing chunk k waveform.
+      - Separate deterministic RNGs ensure identical audio regardless of thread scheduling.
+    """
+    import numpy as np
+
+    prof = profile if profile is not None else {}
+    cancel_fn = check_cancel if check_cancel is not None else (lambda: None)
+    sovits_rng = np.random.default_rng(int(seed) ^ 0x517CC1B7)
+
+    upsample_rate = int(sovits.upsample_rate)
+    overlap_size = int(math.ceil(overlap_length * upsample_rate))
+    output_sr = int(sovits.sampling_rate)
+    prefill_kw = {"prefill_fn": prefill_fn} if prefill_fn is not None else {}
+
+    if not streaming:
+        cancel_fn()
+        t_ar0 = time.perf_counter()
+        full_tokens = None
+        for chunk, _is_final in ar_runner.generate_streaming(
+            all_phones,
+            all_bert,
+            prompt_semantic,
+            seed=seed,
+            top_k=top_k,
+            top_p=top_p,
+            temperature=temperature,
+            streaming=False,
+            check_cancel=cancel_fn,
+            **prefill_kw,
+        ):
+            if chunk is not None:
+                full_tokens = chunk
+        prof["gptPrefillMs"] = prof.get("gptPrefillMs", 0.0) + float(getattr(ar_runner, "last_prefill_ms", 0.0))
+        prof["gptArMs"] = prof.get("gptArMs", 0.0) + (time.perf_counter() - t_ar0) * 1000.0
+        cancel_fn()
+        if full_tokens is None or full_tokens.size == 0:
+            return
+        t_s0 = time.perf_counter()
+        audio, _, _ = sovits.decode_streaming(
+            full_tokens,
+            sentence_phones,
+            ge,
+            ge512,
+            noise_scale=0.5,
+            result_length=None,
+            overlap_frames=None,
+            rng=sovits_rng,
+        )
+        prof["sovitsMs"] = prof.get("sovitsMs", 0.0) + (time.perf_counter() - t_s0) * 1000.0
+        pcm = sovits.audio_to_pcm16(audio)
+        if fragment_interval > 0:
+            pad = np.zeros(int(output_sr * fragment_interval), dtype=np.int16)
+            pcm = np.concatenate([pcm, pad], axis=0)
+        yield output_sr, pcm
+        return
+
+    def _ar_stream_iter():
+        return ar_runner.generate_streaming(
+            all_phones,
+            all_bert,
+            prompt_semantic,
+            seed=seed,
+            top_k=top_k,
+            top_p=top_p,
+            temperature=temperature,
+            chunk_length=min_chunk_length,
+            chunk_split_threshold=0.0,
+            streaming=True,
+            check_cancel=cancel_fn,
+            **prefill_kw,
+        )
+
+    # Producer/consumer queue when dual-device pipeline overlap is enabled.
+    if pipeline_overlap:
+        chunk_q = queue.Queue(maxsize=4)
+        sentinel = object()
+        producer_exc = []
+        stop_producer = threading.Event()
+        first_chunk_released = threading.Event()
+        if not defer_overlap_after_first_chunk:
+            first_chunk_released.set()
+
+        def _producer_cancel():
+            if stop_producer.is_set():
+                raise RequestCancelled()
+            cancel_fn()
+
+        def _put_safe(item):
+            while True:
+                if stop_producer.is_set():
+                    raise RequestCancelled()
+                try:
+                    chunk_q.put(item, timeout=0.05)
+                    return
+                except queue.Full:
+                    _producer_cancel()
+
+        def _producer():
+            t_p0 = time.perf_counter()
+            emitted_chunks = 0
+            try:
+                for semantic_chunk, is_final in ar_runner.generate_streaming(
+                    all_phones,
+                    all_bert,
+                    prompt_semantic,
+                    seed=seed,
+                    top_k=top_k,
+                    top_p=top_p,
+                    temperature=temperature,
+                    chunk_length=min_chunk_length,
+                    chunk_split_threshold=0.0,
+                    streaming=True,
+                    check_cancel=_producer_cancel,
+                    **prefill_kw,
+                ):
+                    _put_safe((semantic_chunk, is_final))
+                    emitted_chunks += 1
+                    if emitted_chunks == 1 and not is_final and not first_chunk_released.is_set():
+                        # Keep DDR5 & CPU cores 100% uncontended while SoVITS decodes chunk 0 (TTFA path).
+                        while not first_chunk_released.wait(timeout=0.02):
+                            _producer_cancel()
+            except RequestCancelled:
+                pass
+            except BaseException as exc:
+                producer_exc.append(exc)
+            finally:
+                prof["gptPrefillMs"] = prof.get("gptPrefillMs", 0.0) + float(getattr(ar_runner, "last_prefill_ms", 0.0))
+                prof["gptArMs"] = prof.get("gptArMs", 0.0) + (time.perf_counter() - t_p0) * 1000.0
+                while True:
+                    try:
+                        chunk_q.put(sentinel, timeout=0.05)
+                        break
+                    except queue.Full:
+                        try:
+                            chunk_q.get_nowait()
+                        except queue.Empty:
+                            pass
+
+        prod_thread = threading.Thread(target=_producer, daemon=True, name="sovitskit-igpu-ar")
+        prod_thread.start()
+
+        def _iter_chunks():
+            try:
+                while True:
+                    cancel_fn()
+                    try:
+                        item = chunk_q.get(timeout=0.05)
+                    except queue.Empty:
+                        if producer_exc:
+                            raise producer_exc[0]
+                        continue
+                    if item is sentinel:
+                        if producer_exc:
+                            raise producer_exc[0]
+                        break
+                    yield item
+            finally:
+                stop_producer.set()
+                first_chunk_released.set()
+                while not chunk_q.empty():
+                    try:
+                        chunk_q.get_nowait()
+                    except queue.Empty:
+                        break
+                prod_thread.join(timeout=2.0)
+
+        chunk_iter = _iter_chunks()
+    else:
+        first_chunk_released = None
+
+        def _seq_iter():
+            t_p0 = time.perf_counter()
+            try:
+                for item in _ar_stream_iter():
+                    yield item
+            finally:
+                prof["gptPrefillMs"] = prof.get("gptPrefillMs", 0.0) + float(getattr(ar_runner, "last_prefill_ms", 0.0))
+                prof["gptArMs"] = prof.get("gptArMs", 0.0) + (time.perf_counter() - t_p0) * 1000.0
+
+        chunk_iter = _seq_iter()
+
+    is_first_chunk = True
+    last_audio_chunk = None
+    last_latent = None
+    previous_tokens = []
+    frame_mult = 2 if getattr(sovits, "semantic_frame_rate_hz", 25) == 25 else 1
+
+    for semantic_tokens, is_final in chunk_iter:
+        cancel_fn()
+        if semantic_tokens is None:
+            if last_audio_chunk is not None:
+                tail = last_audio_chunk[-overlap_size:]
+                yield output_sr, sovits.audio_to_pcm16(tail)
+            break
+
+        tok_arr = np.asarray(semantic_tokens, dtype=np.int64)
+        if tok_arr.ndim == 1:
+            tok_arr = tok_arr.reshape(1, -1)
+        previous_tokens.append(tok_arr)
+        cum_tokens = np.concatenate(previous_tokens, axis=-1) if len(previous_tokens) > 1 else tok_arr
+
+        tok_len = int(tok_arr.shape[-1])
+        if not is_first_chunk and tok_len < 10:
+            eff_overlap_len = overlap_length + (10 - tok_len)
+        else:
+            eff_overlap_len = overlap_length
+
+        t_s0 = time.perf_counter()
+        audio_chunk, latent, _ = sovits.decode_streaming(
+            cum_tokens,
+            sentence_phones,
+            ge,
+            ge512,
+            noise_scale=0.5,
+            result_length=(tok_len + eff_overlap_len) if not is_first_chunk else None,
+            overlap_frames=(last_latent[:, :, -eff_overlap_len * frame_mult :] if last_latent is not None else None),
+            rng=sovits_rng,
+        )
+        prof["sovitsMs"] = prof.get("sovitsMs", 0.0) + (time.perf_counter() - t_s0) * 1000.0
+
+        if eff_overlap_len > overlap_length:
+            keep = int((overlap_length + tok_len) * upsample_rate)
+            audio_chunk = audio_chunk[-keep:]
+
+        audio_out = audio_chunk
+        if is_first_chunk and not is_final:
+            is_first_chunk = False
+            audio_out = audio_out[:-overlap_size]
+        elif is_first_chunk and is_final:
+            is_first_chunk = False
+        elif not is_first_chunk:
+            merged = sovits.sola_merge(last_audio_chunk, audio_out, overlap_size)
+            start_cut = last_audio_chunk.shape[0] - overlap_size
+            audio_out = merged[start_cut:-overlap_size] if not is_final else merged[start_cut:]
+
+        last_latent = latent
+        last_audio_chunk = audio_chunk
+        pcm_chunk = sovits.audio_to_pcm16(audio_out)
+        if first_chunk_released is not None and not first_chunk_released.is_set():
+            first_chunk_released.set()
+        yield output_sr, pcm_chunk
+
+    if fragment_interval > 0:
+        yield output_sr, np.zeros(int(output_sr * fragment_interval), dtype=np.int16)
+
+
+def main():
+    started = time.perf_counter()
+    config = json.loads(sys.stdin.readline())
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    if "VK_LOADER_LAYERS_DISABLE" not in os.environ:
+        os.environ["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
+    if config.get("ggmlBinDirectory") and "SOVITSKIT_GGML_BIN_DIR" not in os.environ:
+        os.environ["SOVITSKIT_GGML_BIN_DIR"] = str(config["ggmlBinDirectory"])
+
+    marker = os.environ.get("SOVITSKIT_START_MARKER")
+    if marker:
+        with open(marker, "x", encoding="utf8") as f:
+            json.dump(dict(pid=os.getpid(), parentPid=os.getppid(), executable=sys.executable), f)
+
+    python_dir = str(Path(__file__).resolve().parent)
+    if python_dir not in sys.path:
+        sys.path.insert(0, python_dir)
+
+    ov_threads = resolve_ov_threads(config)
+    gpt_prefill_device = resolve_gpt_prefill_device(config)
+    ov_prefill = None
+    ov_gpt_prefill_load_ms = 0.0
+
+    with contextlib.redirect_stdout(sys.stderr):
+        import numpy as np
+        import openvino as ov
+        from ggml_gpt import GgmlArRunner
+        from ov_frontend import OvTextFrontend, load_reference_native
+        from ov_sovits import OvSovitsNative
+
+        core = ov.Core()
+        cache_dir = config.get("ovCacheDirectory")
+        if not cache_dir and config.get("stateDir"):
+            cache_dir = str(Path(config["stateDir"]) / "cache" / "openvino")
+        if cache_dir:
+            Path(cache_dir).mkdir(parents=True, exist_ok=True)
+            core.set_property({"CACHE_DIR": str(cache_dir)})
+
+        t_ref = time.perf_counter()
+        ref = load_reference_native(config["referenceNativePath"])
+        ref_load_ms = (time.perf_counter() - t_ref) * 1000.0
+
+        t_fe = time.perf_counter()
+        frontend = OvTextFrontend(config["ovFrontendDirectory"], config, ov_core=core)
+        ov_frontend_load_ms = (time.perf_counter() - t_fe) * 1000.0
+
+        t_gpt = time.perf_counter()
+        ar_runner = GgmlArRunner(config["ggmlGptDirectory"], config)
+        ggml_gpt_load_ms = (time.perf_counter() - t_gpt) * 1000.0
+
+        if gpt_prefill_device == "cpu":
+            from ov_gpt_prefill import OvGptPrefill
+            t_pf = time.perf_counter()
+            ov_prefill = OvGptPrefill(config["ggmlGptDirectory"], config, ov_core=core)
+            ov_prefill.warmup(seq_len=16, hidden_dim=int(getattr(ar_runner, "hidden_dim", 512)))
+            ov_gpt_prefill_load_ms = (time.perf_counter() - t_pf) * 1000.0
+
+        t_sov = time.perf_counter()
+        sovits = OvSovitsNative(config["ovSovitsDirectory"], config, ov_core=core)
+        ov_sovits_load_ms = (time.perf_counter() - t_sov) * 1000.0
+
+    # Hard zero-PyTorch runtime invariant check before ready!
+    assert_zero_torch_runtime()
+
+    pipeline_overlap = bool(config.get("pipelineOverlap", True))
+    ggml_modules = (
+        ["gpt-transformer-step-24-layers", "gpt-embedding-predict-sampling"]
+        if gpt_prefill_device == "cpu"
+        else ["gpt-transformer-prefill", "gpt-transformer-step-24-layers", "gpt-embedding-predict-sampling"]
+    )
+    ov_modules = ["bert-22l", "g2pw", "sovits-acoustic-encoder-core", "sovits-flow-decoder"]
+    if gpt_prefill_device == "cpu":
+        ov_modules.append("gpt-prefill")
+    requests_q = queue.Queue()
+    controls = {}
+    control_lock = threading.Lock()
+    active_cancel = None
+
+    def read_requests():
+        try:
+            for line in sys.stdin:
+                if not line.strip():
+                    continue
+                msg = json.loads(line)
+                if "cancel" in msg:
+                    with control_lock:
+                        flag = controls.get(msg["cancel"])
+                    if flag is not None:
+                        flag.set()
+                else:
+                    req_id = msg["id"]
+                    if type(req_id) is not int or req_id < 1:
+                        raise ValueError("Invalid request id")
+                    flag = threading.Event()
+                    with control_lock:
+                        controls[req_id] = flag
+                    requests_q.put((msg, flag))
+        except Exception as exc:
+            requests_q.put(exc)
+        finally:
+            requests_q.put(None)
+
+    def check_cancel():
+        if active_cancel is not None and active_cancel.is_set():
+            raise RequestCancelled()
+
+    threading.Thread(target=read_requests, daemon=True, name="sovitskit-control").start()
+
+    import importlib.metadata as metadata
+
+    def pkg_ver(name):
+        try:
+            return metadata.version(name)
+        except metadata.PackageNotFoundError:
+            return "absent"
+
+    emit(
+        "ready",
+        loadMs=(time.perf_counter() - started) * 1000.0,
+        device=config["device"],
+        zeroTorch=True,
+        bertDevice="cpu",
+        bertCpuDtype=frontend.bert_precision,
+        g2pwDevice="cpu",
+        onnxCpuOnly=True,
+        ovBertPrecision=frontend.bert_precision,
+        pipelineOverlap=pipeline_overlap,
+        pid=os.getpid(),
+        executable=sys.executable,
+        prefix=sys.prefix,
+        python=sys.version,
+        packages={name: pkg_ver(name) for name in ("openvino", "numpy", "pypinyin", "jieba_fast", "psutil")},
+        accelerationRequested=config.get("acceleration", "ggml-ov-native"),
+        trtSpeakerLoadMs=0.0,
+        trtGptLoadMs=0.0,
+        trtSovitsLoadMs=0.0,
+        ggmlGptLoadMs=ggml_gpt_load_ms,
+        ovSovitsLoadMs=ov_sovits_load_ms,
+        ovFrontendLoadMs=ov_frontend_load_ms,
+        ovGptPrefillLoadMs=ov_gpt_prefill_load_ms,
+        referenceLoadMs=ref_load_ms,
+        igpuDevice=ar_runner.device_name,
+        gptPrefillDevice=gpt_prefill_device,
+        ovThreads=ov_threads,
+        ovGptPrefillPrecision=(ov_prefill.precision if ov_prefill is not None else None),
+        ovSovitsDevice=sovits.ov_device_pref,
+        ovSovitsDeviceName=sovits.device_name,
+        ovSovitsPrecision=sovits.precision,
+        ggmlModules=ggml_modules,
+        ovModules=ov_modules,
+        trtModules=[],
+        torchModules=[],
+        rssMiB=_process_rss_mib(),
+        flashAttention=bool(getattr(ar_runner, "using_flash_attn", False)),
+        gpu=None,
+    )
+
+    try:
+        while True:
+            item = requests_q.get()
+            if item is None:
+                break
+            if isinstance(item, Exception):
+                raise item
+            req, active_cancel = item
+
+            ar_runner.prefill_calls = 0
+            ar_runner.step_calls = 0
+            ar_runner.fallback_calls = 0
+            sovits.calls = 0
+            sovits.fallback_calls = 0
+            if ov_prefill is not None:
+                ov_prefill.calls = 0
+                ov_prefill.last_ms = 0.0
+                ov_prefill.total_ms = 0.0
+            profile = dict(frontendMs=0.0, bertMs=0.0, gptPrefillMs=0.0, gptArMs=0.0, sovitsMs=0.0)
+
+            was_cancelled = False
+            with contextlib.redirect_stdout(sys.stderr):
+                try:
+                    check_cancel()
+                    text = req["text"]
+                    lang = req.get("language", "zh")
+                    streaming = bool(req.get("streaming", False))
+                    seed = int(req.get("seed", 9001))
+                    top_k = int(req.get("topK", 5))
+                    top_p = float(req.get("topP", 0.8))
+                    temperature = float(req.get("temperature", 0.7))
+
+                    t_seg = time.perf_counter()
+                    sentences = frontend.pre_seg_text(text, language=lang, text_split_method="cut5")
+                    profile["frontendMs"] += (time.perf_counter() - t_seg) * 1000.0
+
+                    if not sentences:
+                        emit(
+                            "pcm",
+                            id=req["id"],
+                            sampleRate=int(sovits.sampling_rate),
+                            data=base64.b64encode(np.zeros(int(sovits.sampling_rate), dtype="<i2").tobytes()).decode("ascii"),
+                        )
+                    else:
+                        for idx, sent in enumerate(sentences):
+                            check_cancel()
+                            sent_prefill_fn = ov_prefill
+                            if idx == 0:
+                                phones, bert_feat, _norm, timings = frontend.segment_and_extract(sent, language=lang)
+                                # Launch prefetch AFTER clause 0 completes (and after CPU prefill when using hybrid prefill)
+                                # so background G2PW/BERT never contends with clause 0's TTFA critical path.
+                                if pipeline_overlap and len(sentences) > 1:
+                                    if ov_prefill is None:
+                                        frontend.prefetch_texts(sentences[1:], language=lang)
+                                    else:
+                                        def _deferred_prefetch_prefill(xy_pos, xy_mask, _pf=ov_prefill, _rest=sentences[1:], _lang=lang):
+                                            res = _pf(xy_pos, xy_mask)
+                                            frontend.prefetch_texts(_rest, language=_lang)
+                                            return res
+                                        sent_prefill_fn = _deferred_prefetch_prefill
+                            else:
+                                phones, bert_feat, _norm, timings = frontend.get_prefetched_or_extract(sent, language=lang)
+                            profile["frontendMs"] += timings["frontendMs"]
+                            profile["bertMs"] += timings["bertMs"]
+                            if not phones:
+                                continue
+
+                            sent_phones = np.asarray(phones, dtype=np.int64)
+                            all_phones = np.concatenate([ref["ref_phones"], sent_phones], axis=0)
+                            all_bert = np.concatenate([ref["ref_bert"], bert_feat], axis=1)
+
+                            for sr, pcm in synthesize_sentence_streaming(
+                                ar_runner=ar_runner,
+                                sovits=sovits,
+                                all_phones=all_phones,
+                                all_bert=all_bert,
+                                sentence_phones=sent_phones,
+                                prompt_semantic=ref["prompt_semantic"],
+                                ge=ref["ge"],
+                                ge512=ref["ge512"],
+                                seed=seed,
+                                top_k=top_k,
+                                top_p=top_p,
+                                temperature=temperature,
+                                streaming=streaming,
+                                pipeline_overlap=pipeline_overlap,
+                                check_cancel=check_cancel,
+                                profile=profile,
+                                prefill_fn=sent_prefill_fn,
+                                defer_overlap_after_first_chunk=(idx == 0 and streaming and pipeline_overlap),
+                            ):
+                                check_cancel()
+                                if pcm.dtype.kind != "i" or pcm.dtype.itemsize != 2 or pcm.ndim != 1:
+                                    raise RuntimeError("Expected mono PCM16")
+                                if pcm.size == 0:
+                                    continue
+                                emit(
+                                    "pcm",
+                                    id=req["id"],
+                                    sampleRate=int(sr),
+                                    data=base64.b64encode(pcm.astype("<i2", copy=False).tobytes()).decode("ascii"),
+                                )
+                except RequestCancelled:
+                    was_cancelled = True
+                finally:
+                    frontend.clear_prefetch()
+                    with control_lock:
+                        controls.pop(req["id"], None)
+
+            if was_cancelled:
+                emit("cancelled", id=req["id"])
+                continue
+
+            ov_prefill_calls = int(ov_prefill.calls if ov_prefill is not None else 0)
+            profile.update(
+                ggmlGptPrefillCalls=int(ar_runner.prefill_calls),
+                ggmlGptStepCalls=int(ar_runner.step_calls),
+                ggmlGptFallbackCalls=int(ar_runner.fallback_calls),
+                ovGptPrefillCalls=ov_prefill_calls,
+                ovSovitsCalls=int(sovits.calls),
+                ovSovitsFallbackCalls=int(sovits.fallback_calls),
+            )
+            accel_calls = int(ar_runner.prefill_calls + ov_prefill_calls + ar_runner.step_calls + sovits.calls)
+            emit(
+                "done",
+                id=req["id"],
+                zeroTorch=True,
+                referenceFeatures=dict(status="native-preloaded", identityMs=0.0, buildMs=0.0, loadMs=0.0, reason=None),
+                graphState=None,
+                accelerationRequested=config.get("acceleration", "ggml-ov-native"),
+                accelerationUsed="ggml-ov-native",
+                accelerationSetupMs=0.0,
+                accelerationCalls=accel_calls,
+                trtSpeakerCalls=0,
+                trtSpeakerFallbackCalls=0,
+                fallbackReason=None,
+                speakerEmbeddingCalls=0,
+                speakerEmbeddingMs=0.0,
+                speakerEmbeddingCacheHits=0,
+                profile=profile,
+                igpuDevice=ar_runner.device_name,
+                gptPrefillDevice=gpt_prefill_device,
+                ovThreads=ov_threads,
+                ovSovitsDevice=sovits.ov_device_pref,
+                ovSovitsPrecision=sovits.precision,
+                ovBertPrecision=frontend.bert_precision,
+                pipelineOverlap=pipeline_overlap,
+                rssMiB=_process_rss_mib(),
+                torchPeakAllocatedBytes=None,
+                torchAllocatedDeltaBytes=None,
+                torchReservedBytes=None,
+                torchAllocatedBytes=None,
+            )
+    finally:
+        frontend.close()
+        if ov_prefill is not None:
+            ov_prefill.close()
+        sovits.close()
+        ar_runner.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        traceback.print_exc(file=sys.stderr)
+        emit("error", message=str(exc))
+        sys.exit(1)

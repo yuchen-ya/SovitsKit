@@ -17,11 +17,14 @@ if not UPSTREAM.is_dir():
     raise unittest.SkipTest("Prepared local GPT-SoVITS runtime source not found under .sovitskit/runtimes/gpt-sovits/source")
 sys.path[:0] = [str(ROOT / "python"), str(UPSTREAM), str(UPSTREAM / "GPT_SoVITS")]
 
-import numpy as np
-import onnx
-import onnxruntime as ort
-import torch
-import torch.nn as nn
+try:
+    import numpy as np
+    import onnx
+    import onnxruntime as ort
+    import torch
+    import torch.nn as nn
+except ImportError as exc:
+    raise unittest.SkipTest(f"Optional TRT/ONNX test dependency missing: {exc}")
 
 import minimal_t2s
 import trt_ar

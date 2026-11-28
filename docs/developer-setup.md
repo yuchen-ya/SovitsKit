@@ -159,14 +159,39 @@ node "$kit/dist/cli.js" serve --config sovitskit.local.json --port 9879
 }
 ```
 
-- **档位 A（默认极速）**：保持 `"bertDevice": "cuda"`（68.1 ms 暖首包，+1,414 MiB 常驻显存）。
-- **档位 B（极致共卡省显存）**：仅将 `"bertDevice"` 改为 `"cpu"`（87.7 ms 暖首包，+751 MiB 常驻显存，多句自动启用后台异步预取，与档位 A 音频逐位一致）。
+- **档位 A（默认极速）**：保持 `"bertDevice": "cuda"`（68.1 ms 暖首包，+1,414 MiB 单机暖态显存）。
+- **档位 B（低显存档位）**：仅将 `"bertDevice"` 改为 `"cpu"`（87.7 ms 暖首包，+751 MiB 单机暖态显存 / +1,132 MiB 峰值，多句自动启用后台异步预取）。
 
 构建采用 FP16、`builder_optimization_level = 5`、512 MiB workspace，不启用跨版本/跨卡兼容；详见 [引擎兼容约定](engine-compatibility.md)。
 
+## 5. 核显原生 Zero-PyTorch 环境与 Windows 后台服务（0.3.0）
+
+适用于无独显或不希望占用独显显存的 Windows 主机（如 AMD/Intel 核显）：
+
+1. **构建原生 GGML-Vulkan GPT 桥接 DLL**（需 MSVC x64 与自备 `ggml.dll` / `ggml-base.dll` / `ggml-vulkan.dll` / `ggml-cpu-*.dll`，如来自官方 `llama.cpp` Vulkan 发行版）：
+   ```powershell
+   powershell -File native/ggml_gpt/build.ps1 -GgmlBinDir .sovitskit/runtimes/ggml-vulkan/bin
+   ```
+2. **一次性导出核显原生资产**（在装有 `requirements/igpu.txt` 的构建环境中执行一次，生成 `ggml-gpt/`、`ov-sovits/`、`ov-frontend/` 与 `reference-native/`）：
+   ```powershell
+   .\node_modules\.bin\sovitskit.cmd prepare-igpu-native --config sovitskit.local.json --out .sovitskit/engines/my-voice-igpu
+   ```
+3. **准备轻量 Zero-PyTorch 运行环境**（仅 7 个依赖包，无需 `torch` / `transformers` / `onnxruntime`）：
+   ```powershell
+   py -3.11 -m venv .sovitskit/runtimes/igpu-native
+   .\.sovitskit\runtimes\igpu-native\Scripts\python.exe -m pip install -r "$kit/requirements/igpu-native.txt"
+   ```
+4. **配置 `device: "igpu"`, `acceleration: "ggml-ov-native"`**（填入 `ggmlGptDirectory`、`ggmlBinDirectory`、`ovSovitsDirectory`、`ovFrontendDirectory`、`referenceNativePath`），可用 `ovSovitsPrecision: "bf16"`（默认推荐，`284 ms` 首包 / `5.24×` 实时）或 `"f32"`（SoVITS FP32 参考）。
+5. **注册为 Windows 无窗口常驻后台服务（可选，适用于所有后端）**：
+   ```powershell
+   powershell -File "$kit/scripts/service-windows.ps1" install -ConfigPath .\sovitskit.local.json -BusyPolicy preempt
+   powershell -File "$kit/scripts/service-windows.ps1" start
+   powershell -File "$kit/scripts/service-windows.ps1" status
+   ```
+
 <a id="prebuilt-wheels"></a>
 
-## 5. 可选预编译中文分词件（免 MSVC 编译）
+## 6. 可选预编译中文分词件（免 MSVC 编译）
 
 选择 CPU 或普通 CUDA 时，可用配套中文分词 wheel 附件（如 `sovitskit-0.1.0-zh-wheels-cp311-win_amd64.zip` 或同 ABI 版本附件）跳过本地 MSVC 编译。附件含本机构建的 `jieba_fast` 原生扩展、精简纯 Python `jieba 0.42.1+sovitskit.1`（保留词典、HMM 与词性标注，移除可选 Paddle LAC）、来源与依赖锁：
 

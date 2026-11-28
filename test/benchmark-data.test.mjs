@@ -11,7 +11,7 @@ function percentileLinear(samples, q) {
 }
 
 test('benchmark evidence and demo/data.json recompute identically from published raw samples', () => {
-  const evidenceText = readFileSync('docs/benchmark-evidence-0.2.0.json', 'utf8');
+  const evidenceText = readFileSync('docs/benchmark-evidence-0.3.0.json', 'utf8');
   const demoDataText = readFileSync('demo/data.json', 'utf8');
   assert.doesNotMatch(evidenceText, /\b[A-Z]:[\\/]|\\Users\\|miniconda3/i);
   assert.doesNotMatch(demoDataText, /\b[A-Z]:[\\/]|\\Users\\|miniconda3/i);
@@ -41,10 +41,35 @@ test('benchmark evidence and demo/data.json recompute identically from published
     assert.equal(evProfile.firstPcmMs.min, profile.firstPcmMin);
     assert.equal(evProfile.firstPcmMs.max, profile.firstPcmMax);
   }
+
+  assert.ok(Array.isArray(demoData.igpuProfiles) && demoData.igpuProfiles.length >= 3, 'demo/data.json igpuProfiles present');
+  assert.ok(Array.isArray(demoData.igpuOptimizations) && demoData.igpuOptimizations.length >= 4, 'demo/data.json igpuOptimizations present');
+  for (const profile of demoData.igpuProfiles) {
+    const samples = profile.samplesFirstPcm;
+    assert.ok(Array.isArray(samples) && samples.length >= 9, `${profile.id} samplesFirstPcm`);
+    assert.equal(profile.sampleCount, samples.length, `${profile.id} sampleCount`);
+    assert.equal(profile.dgpuVramMiB, 0, `${profile.id} dgpuVramMiB must be 0`);
+    const p50 = percentileLinear(samples, 0.5);
+    const p95 = percentileLinear(samples, 0.95);
+    const min = Math.min(...samples);
+    const max = Math.max(...samples);
+    assert.ok(Math.abs(profile.firstPcmP50 - p50) <= 0.02, `${profile.id} p50 ${profile.firstPcmP50} vs ${p50}`);
+    assert.ok(Math.abs(profile.firstPcmP95 - p95) <= 0.02, `${profile.id} p95 ${profile.firstPcmP95} vs ${p95}`);
+    assert.ok(Math.abs(profile.firstPcmMin - min) <= 0.02, `${profile.id} min ${profile.firstPcmMin} vs ${min}`);
+    assert.ok(Math.abs(profile.firstPcmMax - max) <= 0.02, `${profile.id} max ${profile.firstPcmMax} vs ${max}`);
+
+    const evIgpu = evidence.igpuProfiles?.[profile.id];
+    assert.ok(evIgpu, `evidence missing igpu profile ${profile.id}`);
+    assert.equal(evIgpu.sampleCount, samples.length);
+    assert.deepEqual(evIgpu.firstPcmMs.samples, samples);
+    assert.equal(evIgpu.firstPcmMs.p50, profile.firstPcmP50);
+    assert.equal(evIgpu.firstPcmMs.p95, profile.firstPcmP95);
+  }
 });
 
-test('demo/index.html EMBEDDED_DATA stays synced with demo/data.json and avoids overclaimed labels', () => {
+test('demo/index.html EMBEDDED_DATA stays synced with demo/data.json, parses cleanly, and avoids overclaimed labels', () => {
   const html = readFileSync('demo/index.html', 'utf8');
+  assert.doesNotMatch(html, /\b[A-Z]:[\\/]|\\Users\\|miniconda3/i);
   const demoData = JSON.parse(readFileSync('demo/data.json', 'utf8'));
   const m = html.match(/const EMBEDDED_DATA = (\{[\s\S]*?\n    \});/);
   assert.ok(m, 'EMBEDDED_DATA block present in demo/index.html');
@@ -59,6 +84,27 @@ test('demo/index.html EMBEDDED_DATA stays synced with demo/data.json and avoids 
     assert.equal(embedded.profiles[i].vramWarmDeltaMiB, demoData.profiles[i].vramWarmDeltaMiB);
     assert.deepEqual(embedded.profiles[i].samplesFirstPcm, demoData.profiles[i].samplesFirstPcm);
   }
+  assert.ok(Array.isArray(embedded.igpuProfiles), 'EMBEDDED_DATA.igpuProfiles present');
+  assert.equal(embedded.igpuProfiles.length, demoData.igpuProfiles.length);
+  for (let i = 0; i < demoData.igpuProfiles.length; i += 1) {
+    assert.equal(embedded.igpuProfiles[i].id, demoData.igpuProfiles[i].id);
+    assert.equal(embedded.igpuProfiles[i].sampleCount, demoData.igpuProfiles[i].sampleCount);
+    assert.equal(embedded.igpuProfiles[i].firstPcmP50, demoData.igpuProfiles[i].firstPcmP50);
+    assert.equal(embedded.igpuProfiles[i].firstPcmP95, demoData.igpuProfiles[i].firstPcmP95);
+    assert.equal(embedded.igpuProfiles[i].totalP50, demoData.igpuProfiles[i].totalP50);
+    assert.equal(embedded.igpuProfiles[i].rssWarmMiB, demoData.igpuProfiles[i].rssWarmMiB);
+    assert.equal(embedded.igpuProfiles[i].zeroTorch, demoData.igpuProfiles[i].zeroTorch);
+    assert.deepEqual(embedded.igpuProfiles[i].samplesFirstPcm, demoData.igpuProfiles[i].samplesFirstPcm);
+  }
+
+  // Verify extracted <script> parses cleanly with zero syntax errors
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, '<script> block present in demo/index.html');
+  assert.doesNotThrow(() => new Function(scriptMatch[1]), 'demo/index.html <script> must parse cleanly');
+
+  assert.ok(html.includes('data-env="igpu"'), 'Top-level iGPU tab present');
+  assert.ok(html.includes('value="igpu_native_bf16"'), 'Live Lab includes igpu_native_bf16 option');
+  assert.ok(html.includes('value="igpu_native_f32"'), 'Live Lab includes igpu_native_f32 option');
   assert.ok(html.includes('value="plain_cuda"'), 'Live Lab uses plain_cuda mode');
   assert.ok(!html.includes('value="official_cuda"'), 'Live Lab no longer labels local non-TRT mode as official_cuda');
   assert.ok(!html.includes('已完成约'), 'Race simulation does not invent intermediate completion percentage');

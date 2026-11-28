@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SovitsKit vs 官方 GPT-SoVITS · GPU & 纯 CPU 全景性能对比</title>
+  <title>SovitsKit · 核显 Zero-PyTorch / 独显 TRT / 纯 CPU 全景性能对比</title>
   <style>
     :root {
       --bg: #070b14;
@@ -533,6 +533,101 @@
       border-color: rgba(239, 68, 68, 0.45);
       color: #fca5a5;
     }
+    .btn-warn {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+    .btn-warn:hover:not(:disabled) { background: rgba(245, 158, 11, 0.28); }
+    .telemetry-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .telemetry-pills.hidden { display: none; }
+    .telemetry-pill {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border-strong);
+      color: #cbd5e1;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .telemetry-pill.accent {
+      background: rgba(16, 185, 129, 0.14);
+      border-color: rgba(16, 185, 129, 0.42);
+      color: #6ee7b7;
+    }
+    .telemetry-pill.cyan {
+      background: rgba(6, 182, 212, 0.14);
+      border-color: rgba(6, 182, 212, 0.42);
+      color: #67e8f9;
+    }
+    .telemetry-pill.warn {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+    .preempt-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 11px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border-strong);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #e2e8f0;
+      cursor: pointer;
+      user-select: none;
+    }
+    .preempt-toggle input { accent-color: #10b981; cursor: pointer; }
+    .phase-strip {
+      margin-top: 12px;
+      padding: 12px 14px;
+      background: rgba(7, 11, 20, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .phase-strip.hidden { display: none; }
+    .phase-strip-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+    .igpu-cta-box {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(6, 182, 212, 0.1));
+      border: 1px solid rgba(16, 185, 129, 0.38);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .overlap-callout {
+      margin-top: 12px;
+      padding: 9px 12px;
+      border-radius: 9px;
+      background: rgba(6, 182, 212, 0.1);
+      border: 1px solid rgba(6, 182, 212, 0.32);
+      font-size: 12px;
+      color: #a5f3fc;
+    }
     .race-lane { margin-bottom: 14px; }
     .race-lane:last-child { margin-bottom: 0; }
     .race-lane-head {
@@ -750,22 +845,101 @@
       </div>
     </header>
 
-    <!-- Top-Level Environment Switcher: GPU vs Pure CPU -->
+    <!-- Top-Level Environment Switcher: iGPU Zero-PyTorch vs GPU TRT vs Pure CPU -->
     <div class="notice-banner" style="display:block;margin-bottom:14px;background:rgba(56,189,248,0.08);border-color:rgba(56,189,248,0.28);color:#cbd5e1;">
-      <strong style="color:#7dd3fc;">第一部分 · 历史实测快照回放</strong>：下方图表与表格基于单机 RTX 5080 / Ryzen 7 9700X 归档实测（原始脱敏样本与 PCM SHA-256 见 <code>docs/benchmark-evidence-0.2.0.json</code>）；源码仓库不含试听 WAV，npm 包不含本面板。如需调用本机模型，请下拉至页面底部的 <strong>「第二部分 · 本机实时合成实验台（Live Lab）」</strong>。
+      <strong style="color:#7dd3fc;">第一部分 · 历史实测快照回放</strong>：下方图表与表格基于单机 AMD Radeon 核显 / RTX 5080 / Ryzen 7 9700X 归档实测（原始脱敏样本与 PCM SHA-256 见 <code>docs/benchmark-evidence-0.3.0.json</code>）；源码仓库不含试听 WAV，npm 包不含本面板。如需调用本机模型，请下拉至页面底部的 <strong>「第二部分 · 本机实时合成实验台（Live Lab）」</strong>。
     </div>
     <section class="env-bar">
       <div class="env-tabs" id="env-tabs">
-        <button class="env-tab active" data-env="gpu">⚡ GPU 加速对比 (CUDA / TensorRT)</button>
-        <button class="env-tab" data-env="cpu">💻 纯 CPU 对比 (无显卡 · 0 VRAM)</button>
+        <button class="env-tab active" data-env="igpu">🔥 核显常驻 · Zero-PyTorch (0 独显)</button>
+        <button class="env-tab" data-env="gpu">⚡ 独显加速 (RTX TRT)</button>
+        <button class="env-tab" data-env="cpu">💻 纯 CPU (0 VRAM)</button>
       </div>
       <div style="font-size:12.5px;color:var(--text-muted);" id="env-hint">
-        对比基准：上游官方 GPT-SoVITS 源码 (<code>e91506f</code>)，同权重同种子实测
+        对比基准：同机现版纯 CPU (<code>1,596 ms</code> 首包 / <code>3,187 ms</code> 整句 / <code>4.28 GiB</code> RSS)，0 MiB 独显占用
       </div>
     </section>
 
+    <!-- ===================== iGPU ZERO-PYTORCH VIEW ===================== -->
+    <div id="view-igpu" class="view-section">
+      <!-- Switcher -->
+      <section class="switcher-row">
+        <div class="switcher-label">
+          对照基准：<strong>现版纯 CPU (1,596 ms TTFA · 3,187 ms 整句 · 4.28 GiB RSS)</strong> &nbsp;→&nbsp; 选择核显方案：
+        </div>
+        <div class="profile-tabs" id="igpu-profile-tabs"></div>
+      </section>
+
+      <!-- 4 iGPU KPI Cards -->
+      <section class="kpi-grid" id="igpu-kpi-grid"></section>
+
+      <!-- iGPU Row 1: End-to-End Phase Breakdown + Round 2 Breakthroughs -->
+      <section class="grid-2">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">端到端阶段耗时拆解 &amp; 双设备流水线重叠（ms）</h2>
+              <p class="panel-sub" id="igpu-phase-sub">核显 AR 与 CPU OpenVINO SoVITS 并行重叠执行，各阶段累计之和高于实际墙钟耗时</p>
+            </div>
+          </div>
+          <div id="igpu-phase-bars"></div>
+          <div class="legend" id="igpu-phase-legend"></div>
+          <div class="overlap-callout" id="igpu-overlap-callout"></div>
+
+          <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border);">
+            <div style="font-size:13px;font-weight:700;margin-bottom:10px;">跨代际速度演进：纯 CPU → Round 1 → Round 2 核显原生（越低越快）</div>
+            <div id="igpu-compare-bars"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Round 2 四大架构突破（物理无 PyTorch）</h2>
+              <p class="panel-sub">运行时仅需 7 个轻量 Python 包（<code>import torch</code> 物理不存在），独显显存占用恒为 0 MiB</p>
+            </div>
+          </div>
+          <div class="opt-list" id="igpu-opt-list"></div>
+          <div class="igpu-cta-box">
+            <div>
+              <div style="font-size:13.5px;font-weight:700;color:#ecfdf5;">想在你的 AMD 核显上亲自验证 284 ms 首包与崩溃自愈？</div>
+              <div style="font-size:12px;color:#a7f3d0;">一键切换至 Live Lab 核显常驻守护模式（自动静默预热 + 抢占打断 + 故障注入自愈）</div>
+            </div>
+            <button class="btn btn-primary" id="btn-jump-igpu-live">⚡ 在 Live Lab 实机体验核显常驻</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- iGPU Audio Comparison -->
+      <section class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">核显原生音频一致性试听对照（seed=9001 · 32kHz PCM16）</h2>
+            <p class="panel-sub">核显原生 BF16 与 F32 零量化 Log-Mel 余弦高达 0.99994（0 削波）；双流水线与串行输出 100% 逐字节一致</p>
+          </div>
+        </div>
+        <div class="notice-banner" id="audio-offline-note-igpu">
+          当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可直接试听与绘制本地核显 WAV 波形。
+        </div>
+        <div class="audio-grid-3" id="audio-grid-igpu"></div>
+      </section>
+
+      <!-- Full iGPU Evolution Table -->
+      <section class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">零独显演进完整实测总表（纯 CPU vs Round 1 vs Round 2 Zero-PyTorch）</h2>
+            <p class="panel-sub">全程 152 次连续 <code>nvidia-smi --query-compute-apps</code> 采样确认 RTX 5080 独显分配恒为 0 MiB</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="full-table-igpu"></table>
+        </div>
+      </section>
+    </div>
+
     <!-- ===================== GPU VIEW ===================== -->
-    <div id="view-gpu" class="view-section">
+    <div id="view-gpu" class="view-section hidden">
       <!-- Switcher -->
       <section class="switcher-row">
         <div class="switcher-label">
@@ -971,7 +1145,8 @@
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <div class="mini-tabs" id="npm-tabs">
-            <button class="mini-tab active" data-snippet="tier_a">GPU 档位 A (默认)</button>
+            <button class="mini-tab active" data-snippet="igpu_native">核显常驻 (Zero-PyTorch)</button>
+            <button class="mini-tab" data-snippet="tier_a">GPU 档位 A (默认)</button>
             <button class="mini-tab" data-snippet="tier_b">GPU 档位 B (省显存)</button>
             <button class="mini-tab" data-snippet="cpu">纯 CPU (0 VRAM)</button>
           </div>
@@ -982,11 +1157,11 @@
     </section>
 
     <!-- ===================== SHARED: LIVE INTERACTIVE LAB ===================== -->
-    <section class="panel live-panel">
+    <section class="panel live-panel" id="live-lab-panel">
       <div class="panel-header">
         <div>
-          <h2 class="panel-title">⚡ 第二部分 · 本机实时合成实验台（Live Lab · 需配置本机运行时与模型）</h2>
-          <p class="panel-sub">独立于上方历史快照；加载本机配置的引擎后，实时流式播放 S16LE PCM 并观测本机显存增量、首包耗时与取消响应</p>
+          <h2 class="panel-title">⚡ 第二部分 · 本机实时合成实验台（Live Lab · 支持核显 Zero-PyTorch 常驻守护）</h2>
+          <p class="panel-sub">独立于上方历史快照；加载本机配置的引擎后，实时流式播放 S16LE PCM，并支持抢占打断、逐阶段耗时拆解与崩溃自愈演示</p>
         </div>
         <div style="font-family:var(--mono);font-size:12px;color:var(--text-muted);" id="live-badge">未加载引擎（当前 0 显存占用）</div>
       </div>
@@ -995,15 +1170,35 @@
         请先在项目根目录完成 <code>npm run build</code>、配置好本地运行时/模型，再运行 <code>node demo/server.mjs</code> 并打开 <code>http://127.0.0.1:9890</code> 启用实机合成（npm 包不含本面板）。
       </div>
 
+      <div class="telemetry-pills hidden" id="live-telemetry-pills"></div>
+
       <div class="live-controls">
         <select id="live-mode-select">
+          <option value="igpu_native_bf16">核显原生 · BF16 + 双流水线 (Zero-PyTorch · 0 独显 · 推荐)</option>
+          <option value="igpu_native_f32">核显原生 · F32 零量化 + 双流水线 (Zero-PyTorch · 0 独显)</option>
           <option value="tier_a">GPU 档位 A · 默认 FP16 TRT (G2PW CPU + BERT GPU FP16 + 单 GPT TRT)</option>
           <option value="tier_b">GPU 档位 B · 低显存档位 (G2PW CPU + BERT CPU BF16 + 单 GPT TRT)</option>
           <option value="sovitskit_cpu">纯 CPU 模式 · 无独显开箱即用 (0 VRAM · 静态 KV + 缓存)</option>
           <option value="plain_cuda">普通 CUDA（关闭 TRT · 本地当前运行时，非未修改官方上游）</option>
         </select>
         <button class="btn btn-primary" id="btn-live-start">启动/切换引擎</button>
+        <button class="btn btn-warn" id="btn-live-fault" disabled title="仅在核显守护模式下可用：主动终止受管 worker 进程以演示自动拉起与预热恢复">💥 模拟崩溃自愈</button>
         <button class="btn btn-danger" id="btn-live-stop" disabled>关闭并释放资源</button>
+      </div>
+
+      <div class="live-controls" id="live-igpu-opts" style="margin-top:-4px;">
+        <span style="font-size:12.5px;color:var(--text-muted);font-weight:600;">Prefill 策略：</span>
+        <select id="live-prefill-select">
+          <option value="igpu">全核显 Prefill + AR (榨干核显)</option>
+          <option value="cpu">无损混合 (CPU Prefill → 核显 AR · 最低首包)</option>
+        </select>
+        <span style="font-size:12.5px;color:var(--text-muted);font-weight:600;">OpenVINO 线程：</span>
+        <select id="live-ov-threads-select">
+          <option value="4">4T</option>
+          <option value="6">6T</option>
+          <option value="8" selected>8T (默认)</option>
+          <option value="12">12T</option>
+        </select>
       </div>
 
       <textarea id="live-text">早上好，今天也要打起精神，一起把接下来的事情做好吧。</textarea>
@@ -1011,16 +1206,21 @@
       <div class="live-controls" style="margin-bottom:0;">
         <button class="btn btn-primary" id="btn-live-synth" disabled>▶ 实机流式合成并播放</button>
         <button class="btn btn-danger" id="btn-live-cancel" disabled>■ 立即取消 (Cancel)</button>
-        <span style="font-size:12px;color:var(--text-muted);">提示：首次请求含参考音频特征初始化，第 2 次起为真实暖请求延迟。</span>
+        <label class="preempt-toggle" title="勾选后，合成进行中再次点击合成将自动取消上一句并立即开始新一句">
+          <input type="checkbox" id="live-preempt-toggle" checked />
+          <span>⚡ 抢占打断 (Preempt)</span>
+        </label>
+        <span style="font-size:12px;color:var(--text-muted);" id="live-tip">提示：核显守护模式启动时已静默预热，首句即可体验 ~285 ms 暖首包；勾选抢占打断可在播放中随时插播新句子。</span>
       </div>
 
       <div class="live-metrics">
         <div class="live-stat"><div class="k">本次首包延迟 (TTFA)</div><div class="v" id="lv-first">—</div></div>
         <div class="live-stat"><div class="k">本次整句耗时</div><div class="v" id="lv-total">—</div></div>
         <div class="live-stat"><div class="k">实时率 RTF</div><div class="v" id="lv-rtf">—</div></div>
-        <div class="live-stat"><div class="k">PyTorch Reserved</div><div class="v" id="lv-torch">—</div></div>
-        <div class="live-stat"><div class="k">整卡显存增量 (VRAM)</div><div class="v" id="lv-vram">—</div></div>
+        <div class="live-stat"><div class="k" id="lv-mem-label">进程 RSS / Torch</div><div class="v" id="lv-torch">—</div></div>
+        <div class="live-stat"><div class="k">独显显存增量 (VRAM)</div><div class="v" id="lv-vram">—</div></div>
       </div>
+      <div class="phase-strip hidden" id="live-phase-strip"></div>
       <div class="log-line" id="live-log">就绪。</div>
     </section>
   </div>
@@ -1030,16 +1230,17 @@
     const EMBEDDED_DATA = {
       "meta": {
         "packageName": "sovitskit",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "hardwareGpu": "NVIDIA GeForce RTX 5080 (16 GB) · AMD Ryzen 7 9700X (4 threads)",
         "hardwareCpu": "AMD Ryzen 7 9700X · Pure CPU (4 threads · 0 VRAM)",
+        "hardwareIgpu": "AMD Radeon(TM) Graphics (2-CU RDNA 2 核显) · AMD Ryzen 7 9700X (4 threads) · 0 独显占用",
         "model": "GPT-SoVITS V2ProPlus（同模型权重 · 同参考音频 · 零声学量化）",
         "upstreamCommit": "e91506f1fba265e1841617c3042a1573206a7351",
         "targetText": "早上好，今天也要打起精神，一起把接下来的事情做好吧。",
         "multiSentenceText": "早上好，今天也要打起精神。接下来我们把模型显存压缩到位。最后再确认一下音频完全无损吧！",
         "params": "zh · streaming=true · seed=9001 · topK=5 · topP=0.8 · temperature=0.7",
         "recordedDate": "2026-11-28",
-        "evidencePath": "docs/benchmark-evidence-0.2.0.json"
+        "evidencePath": "docs/benchmark-evidence-0.3.0.json"
       },
       "profiles": [
         {
@@ -1568,10 +1769,245 @@
           "gain": "-499 ms 冷启动",
           "detail": "跳过未使用的第 23/24 层与 LM Head，并推迟 BigVGAN / peft / librosa 导入，启动更快、常驻内存更低。"
         }
+      ],
+      "igpuProfiles": [
+        {
+          "id": "igpu_native_bf16",
+          "name": "核显原生 · BF16 + 双流水线 (Zero-PyTorch)",
+          "shortName": "核显原生 · BF16 (推荐)",
+          "badge": "Zero-PyTorch · 0 独显",
+          "badgeType": "recommended",
+          "color": "#10b981",
+          "summary": "物理无 PyTorch 轻量运行时（7 个依赖包）：C++ ggml-vulkan 24 层核显常驻 GPT AR + 单 ov.Core() 托管 G2PW/22L BERT/SoVITS BF16 + 双设备流水线并行重叠（n=9 暖样本）。",
+          "configTags": [
+            "Zero-PyTorch",
+            "ggml-vulkan 核显 AR",
+            "OpenVINO BF16 声码器",
+            "双设备流水线重叠",
+            "0 MiB 独显"
+          ],
+          "sampleCount": 9,
+          "startupMs": 2580.35,
+          "firstReqMs": 1671.03,
+          "firstPcmP50": 284.23,
+          "firstPcmP95": 292.78,
+          "firstPcmMin": 281.93,
+          "firstPcmMax": 293.73,
+          "totalP50": 976.15,
+          "totalP95": 989.13,
+          "audioSeconds": 5.11,
+          "rtfP50": 0.191,
+          "realtimeFactor": 5.24,
+          "cancelAckMs": 55.74,
+          "dgpuVramMiB": 0,
+          "igpuMemMiB": 175.1,
+          "rssReadyMiB": 2498.8,
+          "rssWarmMiB": 2497.7,
+          "zeroTorch": true,
+          "pipelineOverlap": true,
+          "overlapSavedMs": 142.3,
+          "igpuDevice": "AMD Radeon(TM) Graphics",
+          "ovSovitsPrecision": "bf16",
+          "ovBertPrecision": "bf16",
+          "phaseBreakdown": {
+            "frontendMs": 50.31,
+            "bertMs": 32.04,
+            "gptPrefillMs": 170.15,
+            "gptArMs": 715.61,
+            "sovitsMs": 356.75
+          },
+          "audio": {
+            "key": "igpu_native_bf16",
+            "rms": 0.13517,
+            "peak": 0.9172,
+            "clipped": 0,
+            "logMelCosVsF32": 0.99994,
+            "pcmSha256": "d746fc41ef2015152338aff9fde2392681c5e5e951cdbe528103227aefc60450",
+            "label": "5.11s · 相对 F32 Log-Mel 余弦 0.99994 · 0 削波 (d746fc41)"
+          },
+          "samplesFirstPcm": [
+            284.23,
+            281.93,
+            282.02,
+            283.03,
+            286.61,
+            282.83,
+            293.73,
+            291.36,
+            284.48
+          ]
+        },
+        {
+          "id": "igpu_native_f32",
+          "name": "核显原生 · SoVITS FP32 (Zero-PyTorch · BERT BF16)",
+          "shortName": "核显原生 · SoVITS F32",
+          "badge": "SoVITS FP32 参考",
+          "badgeType": "memory",
+          "color": "#06b6d4",
+          "summary": "与 BF16 相同的零 PyTorch 核显原生架构，SoVITS 声码器保持 FP32（BERT 为 BF16），整句 1,139 ms（4.49× 实时），0 MiB 独显占用（n=9 暖样本）。",
+          "configTags": [
+            "Zero-PyTorch",
+            "ggml-vulkan 核显 AR",
+            "OpenVINO SoVITS F32",
+            "双设备流水线重叠",
+            "0 MiB 独显"
+          ],
+          "sampleCount": 9,
+          "startupMs": 2583.63,
+          "firstReqMs": 1859.88,
+          "firstPcmP50": 318.9,
+          "firstPcmP95": 321.55,
+          "firstPcmMin": 316.82,
+          "firstPcmMax": 322.34,
+          "totalP50": 1139.25,
+          "totalP95": 1141.73,
+          "audioSeconds": 5.11,
+          "rtfP50": 0.223,
+          "realtimeFactor": 4.49,
+          "cancelAckMs": 64.61,
+          "dgpuVramMiB": 0,
+          "igpuMemMiB": 175.1,
+          "rssReadyMiB": 2672.4,
+          "rssWarmMiB": 2672.1,
+          "zeroTorch": true,
+          "pipelineOverlap": true,
+          "overlapSavedMs": 142.3,
+          "igpuDevice": "AMD Radeon(TM) Graphics",
+          "ovSovitsPrecision": "f32",
+          "ovBertPrecision": "bf16",
+          "phaseBreakdown": {
+            "frontendMs": 50.2,
+            "bertMs": 31.32,
+            "gptPrefillMs": 170.78,
+            "gptArMs": 720.79,
+            "sovitsMs": 549.68
+          },
+          "audio": {
+            "key": "igpu_native_f32",
+            "rms": 0.13529,
+            "peak": 0.9121,
+            "clipped": 0,
+            "logMelCosVsF32": 1.0,
+            "pcmSha256": "d54be9a6d8d16a2df007f178bd4c17ff79684afbfee6c2a7600dcfa97efd9817",
+            "label": "5.11s · SoVITS FP32 基准 · 0 削波 (d54be9a6)"
+          },
+          "samplesFirstPcm": [
+            322.34,
+            316.86,
+            318.36,
+            319.71,
+            317.61,
+            319.7,
+            320.37,
+            316.82,
+            318.9
+          ]
+        },
+        {
+          "id": "igpu_r1_bf16",
+          "name": "Round 1 过渡版 · 核显 + PyTorch 前端",
+          "shortName": "Round 1 过渡版 (PyTorch)",
+          "badge": "演进对照",
+          "badgeType": "baseline",
+          "color": "#94a3b8",
+          "summary": "Round 1 异构版（ggml-vulkan GPT + OpenVINO SoVITS，仍保留 PyTorch + transformers + ORT 前端），作为 Round 2 去 PyTorch 改造的直接演进对照（n=9 暖样本）。",
+          "configTags": [
+            "保留 PyTorch/ORT 前端",
+            "ggml-vulkan 核显 AR",
+            "OpenVINO BF16 声码器",
+            "串行无重叠",
+            "0 MiB 独显"
+          ],
+          "sampleCount": 9,
+          "startupMs": 6832.74,
+          "firstReqMs": 3776.72,
+          "firstPcmP50": 685.9,
+          "firstPcmP95": 792.22,
+          "firstPcmMin": 666.81,
+          "firstPcmMax": 833.98,
+          "totalP50": 1441.37,
+          "totalP95": 1625.67,
+          "audioSeconds": 5.4,
+          "rtfP50": 0.2669,
+          "realtimeFactor": 3.75,
+          "cancelAckMs": 255.66,
+          "dgpuVramMiB": 0,
+          "igpuMemMiB": 175.1,
+          "rssReadyMiB": 3707.0,
+          "rssWarmMiB": 3703.3,
+          "zeroTorch": false,
+          "pipelineOverlap": false,
+          "overlapSavedMs": 0,
+          "igpuDevice": "AMD Radeon(TM) Graphics",
+          "ovSovitsPrecision": "bf16",
+          "ovBertPrecision": "bf16",
+          "phaseBreakdownIsEstimate": true,
+          "phaseBreakdown": {
+            "frontendMs": 240.0,
+            "bertMs": 160.0,
+            "gptPrefillMs": 170.0,
+            "gptArMs": 555.0,
+            "sovitsMs": 316.4
+          },
+          "audio": {
+            "key": "igpu_r1_bf16",
+            "rms": 0.13636,
+            "peak": 0.8692,
+            "clipped": 0,
+            "logMelCosVsF32": 0.99996,
+            "pcmSha256": "9e58e88ed53e06947e4fe1dd6cd2725be7cccfbbbf478535c777373a3d723e56",
+            "label": "5.40s · Round 1 演进对照 · 0 削波 (9e58e88e)"
+          },
+          "samplesFirstPcm": [
+            833.98,
+            685.9,
+            689.69,
+            697.34,
+            729.57,
+            666.81,
+            685.86,
+            678.84,
+            673.76
+          ]
+        }
+      ],
+      "igpuOptimizations": [
+        {
+          "title": "C++ ggml-vulkan 核显常驻 GPT AR 引擎",
+          "gain": "4.6 ms/tok · 0 独显",
+          "detail": "24 层 POST-NORM Transformer FP16 权重与 KV Cache（共 175 MiB）100% 驻留 AMD 2-CU 核显，严格锁定 GGML_BACKEND_DEVICE_TYPE_IGPU 并屏蔽隐式 Vulkan 叠加层。"
+        },
+        {
+          "title": "单 ov.Core() 统一托管 G2PW + 22L BERT + SoVITS",
+          "gain": "0 ORT · 0 transformers",
+          "detail": "将 G2PW、22 层 BERT 与 SoVITS 声码器全部导出为 OpenVINO IR/ONNX，共享单一 OpenVINO 实例与磁盘编译缓存，彻底移除多框架内存重复占用。"
+        },
+        {
+          "title": "Zero-PyTorch 物理无 PyTorch 原生常驻运行时",
+          "gain": "-1.84 GiB RSS · 2.65× 启动",
+          "detail": "纯 NumPy 实现 WordPiece 分词、G2P、SinePos 与 SOLA 拼片，全栈仅 7 个轻量包；冷启动降至 2.58 s，常驻内存降至 2.44 GiB，取消响应 55.7 ms。"
+        },
+        {
+          "title": "双设备流水线并行重叠 (AMD 核显 AR + CPU SoVITS)",
+          "gain": "-142 ms · 串行一致",
+          "detail": "CPU 渲染第 k 片声码器的同时，核显线程已并行解码第 k+1 片语义 token 并异步预取下句 BERT；整句提速 12.7%，已测样本输出波形与串行逐字节一致。"
+        }
       ]
     };
 
     const NPM_SNIPPETS = {
+      igpu_native: `// 核显常驻 · Zero-PyTorch（0 MiB 独显 · 284ms 暖首包 · 5.24× 实时 · 崩溃自动拉起）
+import { SupervisedSession, createLocalServer, loadConfig } from 'sovitskit';
+
+const cfg = await loadConfig('sovitskit.igpu.local.json');
+cfg.device = 'igpu';
+cfg.acceleration = 'ggml-ov-native'; // 物理无 PyTorch：ggml-vulkan 核显 AR + OpenVINO CPU
+cfg.ovSovitsPrecision = 'bf16';      // 追求零量化精度时设为 'f32'
+cfg.pipelineOverlap = true;          // 核显 AR 与 CPU 声码器双流水线并行重叠
+
+const supervised = await SupervisedSession.start(cfg, { warmupOnStart: true });
+const server = await createLocalServer(supervised, { port: 9879, busyPolicy: 'preempt' });
+// CLI 一键后台常驻：npx sovitskit serve --config sovitskit.igpu.local.json --supervised --warmup --busy-policy preempt`,
       tier_a: `// 1) 安装 npm 包：npm install sovitskit
 // 2) 初始化配置：npx sovitskit init
 import { Session, loadConfig } from 'sovitskit';
@@ -1615,14 +2051,18 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
     };
 
     let DATA = EMBEDDED_DATA;
-    let activeEnv = 'gpu';
+    let activeEnv = 'igpu';
     let selectedId = 'sovitskit_tier_a';
+    let selectedIgpuId = 'igpu_native_bf16';
     let speedTab = 'firstPcm';
-    let npmSnippet = 'tier_a';
+    let npmSnippet = 'igpu_native';
     let serverOnline = false;
     let audioAvailable = {};
     let lastAudioSig = '';
     let liveCapabilities = null;
+    let liveModeUserPicked = false;
+    let activeSynthController = null;
+    let faultMonitorTimer = null;
     let raceRaf = null;
     let cpuRaceRaf = null;
 
@@ -1631,14 +2071,262 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
     const getSelected = () => DATA.profiles.find(p => p.id === selectedId) || DATA.profiles[1];
     const getCpuBase = () => DATA.cpuProfiles.find(p => p.id === 'official_cpu');
     const getCpuOpt = () => DATA.cpuProfiles.find(p => p.id === 'sovitskit_cpu');
+    const getIgpuSelected = () => (DATA.igpuProfiles || []).find(p => p.id === selectedIgpuId) || (DATA.igpuProfiles || [])[0];
 
     function renderMeta() {
-      $('meta-hw').textContent = activeEnv === 'gpu' ? DATA.meta.hardwareGpu : DATA.meta.hardwareCpu;
+      $('meta-hw').textContent = activeEnv === 'igpu'
+        ? (DATA.meta.hardwareIgpu || DATA.meta.hardwareCpu)
+        : (activeEnv === 'gpu' ? DATA.meta.hardwareGpu : DATA.meta.hardwareCpu);
       $('meta-model').textContent = DATA.meta.model;
       $('meta-params').textContent = DATA.meta.params;
-      $('env-hint').innerHTML = activeEnv === 'gpu'
-        ? `对比基准：上游官方 GPT-SoVITS 源码 (<code>e91506f</code> · PyTorch CUDA)，同权重同种子实测`
-        : `对比基准：上游官方 GPT-SoVITS 源码 (<code>e91506f</code> · Pure CPU 4 threads)，0 显存开箱对比`;
+      $('env-hint').innerHTML = activeEnv === 'igpu'
+        ? `对比基准：同机现版纯 CPU (<code>1,596 ms</code> 首包 / <code>3,187 ms</code> 整句 / <code>4.28 GiB</code> RSS)，0 MiB 独显占用`
+        : activeEnv === 'gpu'
+          ? `对比基准：上游官方 GPT-SoVITS 源码 (<code>e91506f</code> · PyTorch CUDA)，同权重同种子实测`
+          : `对比基准：上游官方 GPT-SoVITS 源码 (<code>e91506f</code> · Pure CPU 4 threads)，0 显存开箱对比`;
+    }
+
+    // ================= iGPU ZERO-PYTORCH VIEW RENDERING =================
+    function renderIgpuTabs() {
+      const container = $('igpu-profile-tabs');
+      if (!container || !Array.isArray(DATA.igpuProfiles)) return;
+      container.innerHTML = '';
+      DATA.igpuProfiles.forEach(p => {
+        const btn = document.createElement('button');
+        btn.className = 'profile-tab' + (p.id === selectedIgpuId ? ' active' : '');
+        btn.style.setProperty('--tab-color', p.color);
+        btn.innerHTML = `
+          <span class="tab-dot" style="background:${p.color}"></span>
+          <span>${p.shortName}</span>
+          <span class="tab-badge">${p.badge}</span>
+        `;
+        btn.onclick = () => {
+          selectedIgpuId = p.id;
+          renderIgpuView();
+        };
+        container.appendChild(btn);
+      });
+    }
+
+    function renderIgpuView() {
+      const cur = getIgpuSelected();
+      const cpu = getCpuOpt();
+      if (!cur || !cpu) return;
+      renderIgpuTabs();
+
+      const ttfaSavedPct = ((1 - cur.firstPcmP50 / cpu.firstPcmMs) * 100).toFixed(1);
+      const ttfaSpeedup = (cpu.firstPcmMs / cur.firstPcmP50).toFixed(2);
+      const totalSpeedup = (cpu.totalMs / cur.totalP50).toFixed(2);
+      const rssGiB = (cur.rssWarmMiB / 1024).toFixed(2);
+      const rssSavedGiB = ((cpu.rssWarmMiB - cur.rssWarmMiB) / 1024).toFixed(2);
+
+      $('igpu-kpi-grid').innerHTML = `
+        <div class="kpi-card" style="--card-accent:${cur.color}">
+          <div class="kpi-head">
+            <span>暖态首包延迟 (TTFA P50)</span>
+            <span class="kpi-delta">-${ttfaSavedPct}% (${ttfaSpeedup}× vs CPU)</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">${cur.firstPcmP50.toFixed(1)}</span>
+            <span class="kpi-unit">ms</span>
+          </div>
+          <div class="kpi-compare">
+            <span>P95 ${cur.firstPcmP95.toFixed(1)} ms · max ${cur.firstPcmMax.toFixed(1)} ms</span>
+            <span class="base">现版纯 CPU ${cpu.firstPcmMs.toFixed(0)} ms</span>
+          </div>
+        </div>
+
+        <div class="kpi-card" style="--card-accent:${cur.color}">
+          <div class="kpi-head">
+            <span>整句耗时 &amp; 实时倍率 (${cur.audioSeconds.toFixed(2)}s)</span>
+            <span class="kpi-delta">${totalSpeedup}× vs CPU</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">${cur.totalP50.toFixed(0)}</span>
+            <span class="kpi-unit">ms · ${cur.realtimeFactor.toFixed(2)}×</span>
+          </div>
+          <div class="kpi-compare">
+            <span>RTF <strong>${cur.rtfP50.toFixed(3)}</strong> · 取消确认 ${cur.cancelAckMs.toFixed(1)} ms</span>
+            <span class="base">纯 CPU ${cpu.totalMs.toFixed(0)} ms</span>
+          </div>
+        </div>
+
+        <div class="kpi-card" style="--card-accent:#06b6d4">
+          <div class="kpi-head">
+            <span>独显显存占用 (RTX 5080)</span>
+            <span class="kpi-delta">0 MiB 独显</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">0</span>
+            <span class="kpi-unit">MiB · 核显仅 ${cur.igpuMemMiB.toFixed(0)} MiB</span>
+          </div>
+          <div class="kpi-compare">
+            <span>${cur.igpuDevice || 'AMD Radeon(TM) Graphics'}</span>
+            <span style="color:#67e8f9;white-space:nowrap;">不抢占独显算力/显存</span>
+          </div>
+        </div>
+
+        <div class="kpi-card" style="--card-accent:#8b5cf6">
+          <div class="kpi-head">
+            <span>常驻内存 &amp; 冷启动</span>
+            <span class="kpi-delta">${cur.zeroTorch ? 'Zero-PyTorch' : 'PyTorch 过渡版'}</span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">${rssGiB}</span>
+            <span class="kpi-unit">GiB · ${(cur.startupMs / 1000).toFixed(2)}s 启动</span>
+          </div>
+          <div class="kpi-compare">
+            <span>省 ${rssSavedGiB} GiB RSS (vs CPU ${(cpu.rssWarmMiB / 1024).toFixed(2)} GiB)</span>
+            <span class="base">${cur.zeroTorch ? 'torchModules=[]' : '含 PyTorch/ORT'}</span>
+          </div>
+        </div>
+      `;
+
+      // Per-phase breakdown bars for all iGPU profiles
+      const phaseSpecs = [
+        { key: 'frontendMs', label: '前端 G2PW/文本', color: '#f59e0b' },
+        { key: 'bertMs', label: 'OpenVINO 22L BERT', color: '#a855f7' },
+        { key: 'gptPrefillMs', label: '核显 GPT Prefill', color: '#6366f1' },
+        { key: 'gptArMs', label: '核显 GPT AR 步进', color: '#3b82f6' },
+        { key: 'sovitsMs', label: 'OpenVINO SoVITS 声码器', color: '#10b981' },
+      ];
+      const maxSum = Math.max(
+        ...DATA.igpuProfiles.map(p => phaseSpecs.reduce((s, sp) => s + (p.phaseBreakdown?.[sp.key] || 0), 0)),
+        1500,
+      );
+      $('igpu-phase-bars').innerHTML = DATA.igpuProfiles.map(p => {
+        const b = p.phaseBreakdown || {};
+        const sumMs = phaseSpecs.reduce((s, sp) => s + (b[sp.key] || 0), 0);
+        const isSel = p.id === cur.id;
+        const segs = phaseSpecs.map(sp => {
+          const val = b[sp.key] || 0;
+          const pct = (val / maxSum) * 100;
+          return `<div class="vram-seg" style="width:${pct.toFixed(2)}%;background:${sp.color};opacity:${isSel ? 1 : 0.55}" title="${sp.label}: ${val.toFixed(1)} ms">${pct > 8 ? val.toFixed(0) : ''}</div>`;
+        }).join('');
+        const overlapNote = p.pipelineOverlap && p.overlapSavedMs > 0
+          ? `实际墙钟 <strong>${p.totalP50.toFixed(0)} ms</strong>（双流水线省 -${p.overlapSavedMs.toFixed(0)} ms）`
+          : `实际墙钟 <strong>${p.totalP50.toFixed(0)} ms</strong>${p.phaseBreakdownIsEstimate ? '（分项估算）' : ''}`;
+        return `
+          <div class="vram-row">
+            <div class="vram-row-top">
+              <div class="vram-name">
+                <span class="tab-dot" style="background:${p.color}"></span>
+                <span style="${isSel ? 'color:#fff' : 'color:#cbd5e1'}">${p.shortName}</span>
+                ${isSel ? '<span class="tab-badge" style="background:rgba(16,185,129,0.2);color:#6ee7b7;">当前选中</span>' : ''}
+              </div>
+              <div class="vram-total" style="color:${isSel ? '#6ee7b7' : '#cbd5e1'};font-size:12px;font-weight:500;">
+                各阶段累加 ${sumMs.toFixed(0)} ms → ${overlapNote}
+              </div>
+            </div>
+            <div class="vram-track">${segs}</div>
+          </div>
+        `;
+      }).join('');
+
+      $('igpu-phase-legend').innerHTML = phaseSpecs.map(sp =>
+        `<span class="legend-item"><span class="legend-swatch" style="background:${sp.color}"></span>${sp.label}</span>`
+      ).join('');
+
+      $('igpu-overlap-callout').innerHTML = cur.pipelineOverlap
+        ? `⚡ <strong>双设备流水线并行重叠已开启</strong>：CPU OpenVINO 渲染第 k 片声码器的同时，AMD 核显线程已并行解码第 k+1 片语义 token，实测整句耗时由 <code>1,118.5 ms</code> 降至 <code>976.2 ms</code>（节省 <strong>142.3 ms / 12.7%</strong>，且输出 WAV 与串行 100% 逐字节一致）。`
+        : `ℹ️ <strong>Round 1 过渡版</strong>仍为串行流水线并保留 PyTorch/ORT 前端；切换至上方 <strong>核显原生 · BF16</strong> 可查看 Round 2 Zero-PyTorch 与双流水线重叠收益。`;
+
+      // Cross-generation speed comparison bars
+      const r1 = DATA.igpuProfiles.find(p => p.id === 'igpu_r1_bf16');
+      const r2bf16 = DATA.igpuProfiles.find(p => p.id === 'igpu_native_bf16');
+      const r2f32 = DATA.igpuProfiles.find(p => p.id === 'igpu_native_f32');
+      const cmpRows = [
+        { name: '现版纯 CPU (PyTorch 4T) · 暖首包', val: cpu.firstPcmMs, max: 1700, color: '#64748b', tag: '基准 1.00×' },
+        ...(r1 ? [{ name: 'Round 1 过渡版 (PyTorch+核显) · 暖首包', val: r1.firstPcmP50, max: 1700, color: '#94a3b8', tag: `${(cpu.firstPcmMs / r1.firstPcmP50).toFixed(2)}×` }] : []),
+        ...(r2f32 ? [{ name: 'Round 2 核显原生 · F32 零量化 · 暖首包', val: r2f32.firstPcmP50, max: 1700, color: '#06b6d4', tag: `${(cpu.firstPcmMs / r2f32.firstPcmP50).toFixed(2)}×` }] : []),
+        ...(r2bf16 ? [{ name: 'Round 2 核显原生 · BF16 (推荐) · 暖首包', val: r2bf16.firstPcmP50, max: 1700, color: '#10b981', tag: `${(cpu.firstPcmMs / r2bf16.firstPcmP50).toFixed(2)}× (-${((1 - r2bf16.firstPcmP50 / cpu.firstPcmMs) * 100).toFixed(1)}%)` }] : []),
+      ];
+      $('igpu-compare-bars').innerHTML = cmpRows.map(r => `
+        <div class="bar-row">
+          <div class="bar-meta">
+            <span>${r.name}</span>
+            <span style="font-family:var(--mono);font-weight:700;">${r.val.toFixed(1)} ms <span style="color:#34d399;font-size:11.5px;">(${r.tag})</span></span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:${Math.max(8, (r.val / r.max) * 100).toFixed(1)}%;background:${r.color};">${r.val.toFixed(0)}ms</div>
+          </div>
+        </div>
+      `).join('');
+
+      // Round 2 Optimization cards
+      $('igpu-opt-list').innerHTML = (DATA.igpuOptimizations || []).map(item => `
+        <div class="opt-item">
+          <div class="opt-item-head">
+            <span>${item.title}</span>
+            <span class="opt-gain">${item.gain}</span>
+          </div>
+          <p class="opt-detail">${item.detail}</p>
+        </div>
+      `).join('');
+
+      // Full iGPU evolution table
+      const cols = [
+        { name: '现版纯 CPU', color: '#94a3b8' },
+        ...(r1 ? [{ name: r1.shortName, color: r1.color }] : []),
+        ...(r2f32 ? [{ name: r2f32.shortName, color: r2f32.color }] : []),
+        ...(r2bf16 ? [{ name: r2bf16.shortName, color: r2bf16.color }] : []),
+      ];
+      const trow = (label, vals) => `<tr><td>${label}</td>${vals.map(([txt, cls]) => `<td class="mono ${cls || ''}">${txt}</td>`).join('')}</tr>`;
+      $('full-table-igpu').innerHTML = `
+        <thead>
+          <tr><th>零独显演进核心指标 (seed=9001 · zh · streaming=true)</th>${cols.map(c => `<th style="color:${c.color}">${c.name}</th>`).join('')}</tr>
+        </thead>
+        <tbody>
+          ${trow('Zero-PyTorch 运行时', [
+            ['否 (PyTorch)', 'hl-ref'],
+            ...(r1 ? [['否 (PyTorch+ORT)', 'hl-ref']] : []),
+            ...(r2f32 ? [['是 (7 轻量包)', 'hl-cyan']] : []),
+            ...(r2bf16 ? [['是 (7 轻量包)', 'hl-good']] : []),
+          ])}
+          ${trow('暖态首包延迟 TTFA (P50 / P95)', [
+            [`${cpu.firstPcmMs.toFixed(1)} ms`, 'hl-ref'],
+            ...(r1 ? [[`${r1.firstPcmP50.toFixed(1)} / ${r1.firstPcmP95.toFixed(1)} ms`, 'hl-ref']] : []),
+            ...(r2f32 ? [[`${r2f32.firstPcmP50.toFixed(1)} / ${r2f32.firstPcmP95.toFixed(1)} ms`, 'hl-cyan']] : []),
+            ...(r2bf16 ? [[`${r2bf16.firstPcmP50.toFixed(1)} / ${r2bf16.firstPcmP95.toFixed(1)} ms`, 'hl-good']] : []),
+          ])}
+          ${trow('整句合成耗时 (P50)', [
+            [`${cpu.totalMs.toFixed(1)} ms`, 'hl-ref'],
+            ...(r1 ? [[`${r1.totalP50.toFixed(1)} ms`, 'hl-ref']] : []),
+            ...(r2f32 ? [[`${r2f32.totalP50.toFixed(1)} ms`, 'hl-cyan']] : []),
+            ...(r2bf16 ? [[`${r2bf16.totalP50.toFixed(1)} ms`, 'hl-good']] : []),
+          ])}
+          ${trow('实时倍率 (1 / RTF)', [
+            [`${cpu.realtimeFactor.toFixed(2)}× (RTF ${cpu.rtf.toFixed(3)})`, 'hl-ref'],
+            ...(r1 ? [[`${r1.realtimeFactor.toFixed(2)}× (RTF ${r1.rtfP50.toFixed(3)})`, 'hl-ref']] : []),
+            ...(r2f32 ? [[`${r2f32.realtimeFactor.toFixed(2)}× (RTF ${r2f32.rtfP50.toFixed(3)})`, 'hl-cyan']] : []),
+            ...(r2bf16 ? [[`${r2bf16.realtimeFactor.toFixed(2)}× (RTF ${r2bf16.rtfP50.toFixed(3)})`, 'hl-good']] : []),
+          ])}
+          ${trow('冷启动耗时 (含热缓存)', [
+            [`${(cpu.startupMs / 1000).toFixed(2)} s`, 'hl-ref'],
+            ...(r1 ? [[`${(r1.startupMs / 1000).toFixed(2)} s`, 'hl-ref']] : []),
+            ...(r2f32 ? [[`${(r2f32.startupMs / 1000).toFixed(2)} s`, 'hl-cyan']] : []),
+            ...(r2bf16 ? [[`${(r2bf16.startupMs / 1000).toFixed(2)} s`, 'hl-good']] : []),
+          ])}
+          ${trow('流式打断取消确认 (Cancel ACK)', [
+            [`${cpu.cancelAckMs.toFixed(1)} ms`, 'hl-ref'],
+            ...(r1 ? [[`${r1.cancelAckMs.toFixed(1)} ms`, 'hl-ref']] : []),
+            ...(r2f32 ? [[`${r2f32.cancelAckMs.toFixed(1)} ms`, 'hl-cyan']] : []),
+            ...(r2bf16 ? [[`${r2bf16.cancelAckMs.toFixed(1)} ms`, 'hl-good']] : []),
+          ])}
+          ${trow('常驻进程内存 (RSS)', [
+            [`${(cpu.rssWarmMiB / 1024).toFixed(2)} GiB (${cpu.rssWarmMiB} MiB)`, 'hl-ref'],
+            ...(r1 ? [[`${(r1.rssWarmMiB / 1024).toFixed(2)} GiB (${r1.rssWarmMiB.toFixed(0)} MiB)`, 'hl-ref']] : []),
+            ...(r2f32 ? [[`${(r2f32.rssWarmMiB / 1024).toFixed(2)} GiB (${r2f32.rssWarmMiB.toFixed(0)} MiB)`, 'hl-cyan']] : []),
+            ...(r2bf16 ? [[`${(r2bf16.rssWarmMiB / 1024).toFixed(2)} GiB (${r2bf16.rssWarmMiB.toFixed(0)} MiB)`, 'hl-good']] : []),
+          ])}
+          ${trow('RTX 5080 独显显存占用', [
+            ['0 MiB', 'hl-cyan'],
+            ...(r1 ? [['0 MiB', 'hl-cyan']] : []),
+            ...(r2f32 ? [['0 MiB (核显 175 MiB)', 'hl-cyan']] : []),
+            ...(r2bf16 ? [['0 MiB (核显 175 MiB)', 'hl-good']] : []),
+          ])}
+        </tbody>
+      `;
     }
 
     function renderTabs() {
@@ -2331,9 +3019,36 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
     }
 
     function renderAudioCards() {
+      const igpuList = DATA.igpuProfiles || [];
+      const anyIgpuAudio = igpuList.some(p => audioAvailable[p.audio.key]);
       const anyGpuAudio = DATA.profiles.some(p => audioAvailable[p.audio.key]);
       const anyCpuAudio = DATA.cpuProfiles.some(p => audioAvailable[p.audio.key]);
       const noLocalWavMsg = '已连接本地 Demo 服务，未检测到本地对比 WAV（Git 仓库不包含私有或本地生成的音频文件）。上方所有图表与指标均基于同机实测数据，也可在下方实机实验台输入文本实时试听。';
+
+      // iGPU audio cards
+      const igpuNote = $('audio-offline-note-igpu');
+      if (igpuNote) {
+        if (!serverOnline) {
+          igpuNote.innerHTML = '当前为静态快照模式；运行 <code>node demo/server.mjs</code> 后访问 <code>http://127.0.0.1:9890</code> 即可启用实机实验台与本地核显 WAV 试听。';
+          igpuNote.style.display = 'block';
+        } else if (!anyIgpuAudio) {
+          igpuNote.textContent = noLocalWavMsg;
+          igpuNote.style.display = 'block';
+        } else {
+          igpuNote.style.display = 'none';
+        }
+        $('audio-grid-igpu').innerHTML = igpuList.map(p => `
+          <div class="audio-card">
+            <h4>
+              <span style="color:${p.color};">${p.shortName}</span>
+              <span style="font-size:11px;color:#94a3b8;font-family:var(--mono);">RMS ${p.audio.rms}</span>
+            </h4>
+            <div class="audio-meta">${p.audio.label}</div>
+            <canvas class="wave" id="wave-${p.audio.key}"></canvas>
+            ${audioControlHtml(p.audio.key)}
+          </div>
+        `).join('');
+      }
 
       // GPU audio cards
       const gpuNote = $('audio-offline-note-gpu');
@@ -2381,7 +3096,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         </div>
       `).join('');
 
-      const allCards = [...DATA.profiles, ...DATA.cpuProfiles];
+      const allCards = [...igpuList, ...DATA.profiles, ...DATA.cpuProfiles];
       allCards.forEach(p => {
         const canvas = $(`wave-${p.audio.key}`);
         const { url, fallback } = audioUrlAndFallback(p.audio.key);
@@ -2407,12 +3122,20 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
     function switchEnv(env) {
       activeEnv = env;
       document.querySelectorAll('#env-tabs .env-tab').forEach(b => b.classList.toggle('active', b.dataset.env === env));
+      $('view-igpu').classList.toggle('hidden', env !== 'igpu');
       $('view-gpu').classList.toggle('hidden', env !== 'gpu');
       $('view-cpu').classList.toggle('hidden', env !== 'cpu');
       renderMeta();
-      if (env === 'cpu') {
+      if (env === 'igpu') {
+        renderIgpuView();
+        requestAnimationFrame(() => {
+          (DATA.igpuProfiles || []).forEach(p => {
+            const { url, fallback } = audioUrlAndFallback(p.audio.key);
+            drawWaveform($(`wave-${p.audio.key}`), url, p.color, fallback);
+          });
+        });
+      } else if (env === 'cpu') {
         renderCpuView();
-        // Redraw CPU waveforms once visible so canvas clientWidth is non-zero
         requestAnimationFrame(() => {
           DATA.cpuProfiles.forEach(p => {
             const { url, fallback } = audioUrlAndFallback(p.audio.key);
@@ -2429,6 +3152,24 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         });
       }
     }
+
+    function syncLiveIgpuOptsVisibility() {
+      const box = $('live-igpu-opts');
+      if (!box) return;
+      const mode = $('live-mode-select')?.value || '';
+      box.style.display = (mode === 'igpu_native_bf16' || mode === 'igpu_native_f32') ? 'flex' : 'none';
+    }
+
+    $('btn-jump-igpu-live').onclick = () => {
+      $('live-mode-select').value = 'igpu_native_bf16';
+      liveModeUserPicked = true;
+      syncLiveIgpuOptsVisibility();
+      $('live-lab-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    $('live-mode-select').addEventListener('change', () => {
+      liveModeUserPicked = true;
+      syncLiveIgpuOptsVisibility();
+    });
 
     window.__selectProfile = id => {
       if (id === 'official_cuda') return;
@@ -2500,6 +3241,71 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
       nextPlayTime += buf.duration;
     }
 
+    function renderLiveTelemetryPills(live) {
+      const box = $('live-telemetry-pills');
+      if (!box) return;
+      if (!live || !live.loaded) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+      }
+      const pills = [];
+      if (live.igpuDevice) pills.push(`<span class="telemetry-pill accent">核显：${live.igpuDevice}</span>`);
+      if (live.zeroTorch) pills.push(`<span class="telemetry-pill cyan">Zero-PyTorch</span>`);
+      if (live.gptPrefillDevice) {
+        const pfLabel = live.gptPrefillDevice === 'cpu' ? 'CPU 混合 → 核显 AR' : '全核显 Prefill + AR';
+        pills.push(`<span class="telemetry-pill cyan">Prefill：${pfLabel}</span>`);
+      }
+      if (live.ovThreads != null) pills.push(`<span class="telemetry-pill">OV 线程：${live.ovThreads}T</span>`);
+      const vramDelta = live.deltaMiB != null ? `${live.deltaMiB} MiB` : '0 MiB';
+      pills.push(`<span class="telemetry-pill ${live.deltaMiB === 0 ? 'accent' : ''}">独显显存 Δ：${vramDelta}</span>`);
+      if (live.rssMiB != null) pills.push(`<span class="telemetry-pill">进程 RSS：${(live.rssMiB / 1024).toFixed(2)} GiB (${live.rssMiB.toFixed(0)} MiB)</span>`);
+      if (live.supervised) {
+        const statusCls = live.status === 'ready' ? 'accent' : 'warn';
+        pills.push(`<span class="telemetry-pill ${statusCls}">守护状态：${live.status} · 自愈 ${live.restartCount || 0} 次</span>`);
+      }
+      box.innerHTML = pills.join('');
+      box.classList.remove('hidden');
+    }
+
+    function renderLivePhaseBreakdown(metrics) {
+      const box = $('live-phase-strip');
+      if (!box) return;
+      const prof = metrics?.profile;
+      if (!prof || typeof prof !== 'object') {
+        box.classList.add('hidden');
+        return;
+      }
+      const specs = [
+        { key: 'frontendMs', label: '前端', color: '#f59e0b' },
+        { key: 'bertMs', label: 'BERT', color: '#a855f7' },
+        { key: 'gptPrefillMs', label: '核显 Prefill', color: '#6366f1' },
+        { key: 'gptArMs', label: '核显 AR', color: '#3b82f6' },
+        { key: 'sovitsMs', label: 'OpenVINO 声码器', color: '#10b981' },
+      ];
+      const vals = specs.map(s => ({ ...s, ms: Number(prof[s.key] || 0) })).filter(s => s.ms > 0);
+      if (!vals.length) {
+        box.classList.add('hidden');
+        return;
+      }
+      const sum = vals.reduce((a, b) => a + b.ms, 0);
+      const savedMs = Math.max(0, sum - Number(metrics.totalMs || 0));
+      const detailTxt = vals.map(v => `${v.label} ${v.ms.toFixed(1)}ms`).join(' · ');
+      box.innerHTML = `
+        <div class="phase-strip-head">
+          <span><strong>本次实测逐阶段耗时拆解</strong>：${detailTxt}</span>
+          <span style="font-family:var(--mono);color:#67e8f9;">累计 ${sum.toFixed(0)}ms → 墙钟 ${Number(metrics.totalMs).toFixed(0)}ms${savedMs > 5 ? `（流水线重叠省 -${savedMs.toFixed(0)}ms）` : ''}</span>
+        </div>
+        <div class="vram-track" style="height:20px;">
+          ${vals.map(v => {
+            const pct = (v.ms / sum) * 100;
+            return `<div class="vram-seg" style="width:${pct.toFixed(2)}%;background:${v.color};" title="${v.label}: ${v.ms.toFixed(1)} ms">${pct > 10 ? v.label + ' ' + v.ms.toFixed(0) : ''}</div>`;
+          }).join('')}
+        </div>
+      `;
+      box.classList.remove('hidden');
+    }
+
     async function pollGpu() {
       try {
         const resp = await fetch('/api/gpu');
@@ -2508,7 +3314,20 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         const wasOffline = !serverOnline;
         serverOnline = true;
         audioAvailable = g.audioAvailable || {};
-        liveCapabilities = g.liveCapabilities || { ready: Boolean(g.liveCapable), hasConfig: Boolean(g.liveCapable), hasDist: Boolean(g.liveCapable), hasTrtGpt: false, hasTrtSovits: false };
+        liveCapabilities = g.liveCapabilities || { ready: Boolean(g.liveCapable), hasConfig: Boolean(g.liveCapable), hasIgpuNative: false, hasDist: Boolean(g.liveCapable), hasTrtGpt: false, hasTrtSovits: false, defaultMode: 'tier_a' };
+        if (!liveModeUserPicked && liveCapabilities.defaultMode) {
+          const sel = $('live-mode-select');
+          if ([...sel.options].some(o => o.value === liveCapabilities.defaultMode)) {
+            sel.value = liveCapabilities.defaultMode;
+          }
+          if (liveCapabilities.defaultOvThreads) {
+            const ovSel = $('live-ov-threads-select');
+            if (ovSel && [...ovSel.options].some(o => Number(o.value) === liveCapabilities.defaultOvThreads)) {
+              ovSel.value = String(liveCapabilities.defaultOvThreads);
+            }
+          }
+          syncLiveIgpuOptsVisibility();
+        }
         const audioSig = JSON.stringify(audioAvailable);
         if (wasOffline || audioSig !== lastAudioSig) {
           lastAudioSig = audioSig;
@@ -2519,9 +3338,11 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         if (!liveCapabilities.ready) {
           const steps = [];
           if (!liveCapabilities.hasDist) steps.push('<code>npm run build</code> 编译 <code>dist/index.js</code>');
-          if (!liveCapabilities.hasConfig) steps.push('<code>npx sovitskit init</code> 生成并配置 <code>sovitskit.local.json</code>（或设置环境变量 <code>SOVITSKIT_DEMO_CONFIG</code>）');
+          if (!liveCapabilities.hasConfig && !liveCapabilities.hasIgpuConfig) steps.push('<code>npx sovitskit init</code> 生成配置（或提供 <code>sovitskit.igpu.local.json</code>）');
           liveNote.innerHTML = `本地 Demo 服务已连接，启用实机实验台前请先完成：${steps.join('，并运行 ')}。上方静态实测数据与对比图表可直接浏览。`;
           liveNote.style.display = 'block';
+        } else if (liveCapabilities.hasIgpuNative) {
+          liveNote.style.display = 'none';
         } else if (!liveCapabilities.hasTrtGpt || !liveCapabilities.hasTrtSovits) {
           liveNote.innerHTML = '提示：当前本地配置未检测到已构建的 TensorRT 引擎（<code>transformer.plan</code> / <code>flow_decoder.plan</code>）。可直接体验<strong>纯 CPU 模式</strong>或<strong>普通 CUDA（关闭 TRT）</strong>；如需体验 GPU 档位 A/B，请先运行 <code>npx sovitskit prepare-trt-gpt</code> 与 <code>prepare-trt-sovits</code>。';
           liveNote.style.display = 'block';
@@ -2530,50 +3351,78 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         }
 
         const dot = $('gpu-dot');
-        dot.className = 'dot ' + (g.live?.busy ? 'busy' : 'ok');
+        dot.className = 'dot ' + (g.live?.busy || g.live?.status === 'recovering' || g.live?.status === 'warming' ? 'busy' : 'ok');
         if (g.available) {
           const deltaTxt = g.live?.deltaMiB != null ? ` (本服务 +${g.live.deltaMiB} MiB)` : '';
+          const igpuTag = g.live?.igpuDevice ? ` · 核显 ${g.live.igpuDevice}` : '';
           $('gpu-status-text').textContent =
-            `${g.name} · 显存 ${g.usedMiB}/${g.totalMiB} MiB${deltaTxt} · 利用率 ${g.utilPct}% · ${g.tempC}°C`;
+            `${g.name} · 显存 ${g.usedMiB}/${g.totalMiB} MiB${deltaTxt} · 利用率 ${g.utilPct}% · ${g.tempC}°C${igpuTag}`;
         } else if (g.host) {
           $('gpu-status-text').textContent =
-            `纯 CPU 主机已连接 · ${g.host.cpuModel} (${g.host.cpuCores} threads · ${g.host.totalMemGiB} GiB RAM)`;
+            `主机已连接 · ${g.host.cpuModel} (${g.host.cpuCores} threads · ${g.host.totalMemGiB} GiB RAM)`;
         } else {
           $('gpu-status-text').textContent = '本地服务已连接';
         }
-        const active = g.live?.active;
-        const busy = g.live?.busy;
+        const active = Boolean(g.live?.active);
+        const loaded = Boolean(g.live?.loaded);
+        const busy = Boolean(g.live?.busy);
+        const preemptOn = Boolean($('live-preempt-toggle')?.checked);
+        const isSupervisedIgpu = Boolean(g.live?.supervised && (g.live?.mode === 'igpu_native_bf16' || g.live?.mode === 'igpu_native_f32'));
         $('btn-live-start').disabled = !liveCapabilities.ready || Boolean(g.live?.starting);
-        $('btn-live-stop').disabled = !active;
-        $('btn-live-synth').disabled = !active || busy;
+        $('btn-live-stop').disabled = !loaded;
+        $('btn-live-fault').disabled = !active || !isSupervisedIgpu;
+        $('btn-live-synth').disabled = !active || (busy && !preemptOn);
         $('btn-live-cancel').disabled = !busy;
+        renderLiveTelemetryPills(g.live);
         $('live-badge').textContent = active
-          ? `已加载：${g.live.mode} · 显存增量 ${g.live.deltaMiB != null ? '+' + g.live.deltaMiB + ' MiB' : '0 MiB'}`
-          : (g.live?.starting ? '正在加载引擎…' : (liveCapabilities.ready ? '未加载引擎（当前 0 显存占用）' : '待配置本地运行时（仅静态展示）'));
+          ? `已加载：${g.live.mode} · 独显增量 ${g.live.deltaMiB != null ? '+' + g.live.deltaMiB + ' MiB' : '0 MiB'}${g.live.zeroTorch ? ' · Zero-PyTorch' : ''}`
+          : (g.live?.starting
+            ? '正在加载并预热引擎…'
+            : (loaded && g.live?.status
+              ? `守护状态：${g.live.status}（自动恢复中…）`
+              : (liveCapabilities.ready ? '未加载引擎（当前 0 显存占用）' : '待配置本地运行时（仅静态展示）')));
+        return g;
       } catch {
         serverOnline = false;
         $('live-offline-note').innerHTML = '请先在项目根目录运行 <code>node demo/server.mjs</code>，然后打开 <code>http://127.0.0.1:9890</code> 启用实机流式合成与实时硬件监控。';
         $('live-offline-note').style.display = 'block';
         $('btn-live-start').disabled = true;
+        return null;
       }
     }
+
+    $('live-preempt-toggle').addEventListener('change', () => { void pollGpu(); });
 
     $('btn-live-start').onclick = async () => {
       if (!serverOnline) return;
       const mode = $('live-mode-select').value;
+      const isIgpu = mode === 'igpu_native_bf16' || mode === 'igpu_native_f32';
+      const gptPrefillDevice = isIgpu ? ($('live-prefill-select')?.value || 'igpu') : undefined;
+      const ovThreads = isIgpu ? Number($('live-ov-threads-select')?.value || 8) : undefined;
       $('btn-live-start').disabled = true;
-      $('live-log').textContent = `正在启动 ${mode} 引擎（首次约 5–8s）…`;
+      $('live-phase-strip').classList.add('hidden');
+      $('live-log').textContent = isIgpu
+        ? `正在启动 ${mode} 核显原生守护引擎（Prefill=${gptPrefillDevice}, OV=${ovThreads}T）并执行静默预热…`
+        : `正在启动 ${mode} 引擎（首次约 5–8s）…`;
       try {
         const resp = await fetch('/api/live/start', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ mode }),
+          body: JSON.stringify(isIgpu ? { mode, gptPrefillDevice, ovThreads } : { mode }),
         });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || '启动失败');
-        const vramTxt = data.loadedDeltaMiB != null ? `+${data.loadedDeltaMiB} MiB` : '0 MiB (CPU)';
-        $('live-log').textContent = `✓ 已就绪 (${data.mode}) · 启动耗时 ${(data.startupMs / 1000).toFixed(2)}s · 空载显存增量 ${vramTxt}`;
+        const vramTxt = data.loadedDeltaMiB != null ? `+${data.loadedDeltaMiB} MiB` : '0 MiB';
+        const rssTxt = data.runtimeInfo?.rssMiB ? ` · RSS ${(data.runtimeInfo.rssMiB / 1024).toFixed(2)} GiB` : '';
+        const ztTxt = data.runtimeInfo?.zeroTorch ? ' · Zero-PyTorch ✓' : '';
+        $('live-log').textContent = `✓ 已就绪 (${data.mode}) · 启动${isIgpu ? '+预热' : ''} ${(data.startupMs / 1000).toFixed(2)}s · 独显增量 ${vramTxt}${rssTxt}${ztTxt}`;
         $('lv-vram').textContent = vramTxt;
+        if (data.runtimeInfo?.rssMiB) {
+          $('lv-mem-label').textContent = '进程常驻 RSS';
+          $('lv-torch').textContent = `${data.runtimeInfo.rssMiB.toFixed(0)} MiB`;
+        } else {
+          $('lv-mem-label').textContent = 'PyTorch Reserved';
+        }
         await pollGpu();
       } catch (err) {
         $('live-log').textContent = `✗ 启动失败：${err.message}`;
@@ -2582,10 +3431,46 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
       }
     };
 
+    $('btn-live-fault').onclick = async () => {
+      if (!serverOnline) return;
+      $('btn-live-fault').disabled = true;
+      const t0 = performance.now();
+      $('live-log').textContent = '💥 正在注入 worker 进程崩溃故障，观察 SupervisedSession 自动拉起…';
+      try {
+        const resp = await fetch('/api/live/fault', { method: 'POST' });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || '故障注入失败');
+        const baseRestarts = data.health?.restartCount ?? 0;
+        if (faultMonitorTimer) clearInterval(faultMonitorTimer);
+        faultMonitorTimer = setInterval(async () => {
+          const g = await pollGpu();
+          const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
+          const st = g?.live?.status || 'recovering';
+          const rc = g?.live?.restartCount || 0;
+          if (st === 'ready' && rc > baseRestarts) {
+            clearInterval(faultMonitorTimer);
+            faultMonitorTimer = null;
+            $('live-log').textContent = `✓ 自愈完成！原 worker (PID ${data.killedPid}) 崩溃后已在 ${elapsed}s 内自动重启并预热就绪（累计自愈 ${rc} 次 · Zero-PyTorch=${g.live.zeroTorch}）`;
+          } else if (st === 'idle' || st === 'failed' || st === 'closed') {
+            clearInterval(faultMonitorTimer);
+            faultMonitorTimer = null;
+            $('live-log').textContent = `状态变更为 ${st}，已停止自愈轮询。`;
+          } else {
+            $('live-log').textContent = `♻ 守护自愈进行中：${st}（已耗时 ${elapsed}s · 检测到 PID ${data.killedPid} 退出，正在拉起新 worker 并预热…）`;
+          }
+        }, 400);
+      } catch (err) {
+        $('live-log').textContent = `✗ 故障注入失败：${err.message}`;
+        await pollGpu();
+      }
+    };
+
     $('btn-live-stop').onclick = async () => {
+      if (faultMonitorTimer) { clearInterval(faultMonitorTimer); faultMonitorTimer = null; }
       await fetch('/api/live/stop', { method: 'POST' });
       $('live-log').textContent = '已关闭引擎并释放资源。';
       $('lv-vram').textContent = '0 MiB';
+      $('live-phase-strip').classList.add('hidden');
       await pollGpu();
     };
 
@@ -2601,19 +3486,34 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
     $('btn-live-synth').onclick = async () => {
       const text = $('live-text').value.trim();
       if (!text) return;
-      nextPlayTime = 0;
-      $('btn-live-synth').disabled = true;
+      const preempt = Boolean($('live-preempt-toggle')?.checked);
+      if (activeSynthController && preempt) {
+        try { activeSynthController.abort(); } catch {}
+      }
+      const controller = new AbortController();
+      activeSynthController = controller;
+      if (audioCtx) {
+        try { nextPlayTime = audioCtx.currentTime; } catch { nextPlayTime = 0; }
+      } else {
+        nextPlayTime = 0;
+      }
+      $('btn-live-synth').disabled = !preempt;
       $('btn-live-cancel').disabled = false;
       $('lv-first').textContent = '…';
       $('lv-total').textContent = '…';
-      $('live-log').textContent = '正在流式合成中…';
+      $('live-log').textContent = preempt ? '⚡ 正在流式合成中（可随时再次点击抢占打断）…' : '正在流式合成中…';
 
       try {
         const resp = await fetch('/api/live/synthesize', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ text, seed: 9001 }),
+          body: JSON.stringify({ text, seed: 9001, preempt }),
+          signal: controller.signal,
         });
+        if (!resp.ok) {
+          const errBody = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+          throw new Error(errBody.error || `HTTP ${resp.status}`);
+        }
         const reader = resp.body.getReader();
         const dec = new TextDecoder();
         let buf = '';
@@ -2628,6 +3528,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
             buf = buf.slice(nl + 1);
             if (!line) continue;
             const msg = JSON.parse(line);
+            if (controller !== activeSynthController) return;
             if (msg.type === 'chunk') {
               if (firstChunkMs === null) {
                 firstChunkMs = msg.atMs;
@@ -2640,18 +3541,28 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
               $('lv-first').textContent = `${m.requestToFirstPcmMs.toFixed(1)} ms`;
               $('lv-total').textContent = `${m.totalMs.toFixed(1)} ms`;
               $('lv-rtf').textContent = `${m.rtf.toFixed(4)} (${(1 / m.rtf).toFixed(1)}×)`;
-              $('lv-torch').textContent = m.torchReservedBytes ? `${(m.torchReservedBytes / 1048576).toFixed(0)} MiB` : '0 MiB (CPU)';
+              if (msg.rssMiB != null || m.rssMiB != null) {
+                $('lv-mem-label').textContent = '进程常驻 RSS';
+                $('lv-torch').textContent = `${Number(msg.rssMiB ?? m.rssMiB).toFixed(0)} MiB`;
+              } else {
+                $('lv-mem-label').textContent = 'PyTorch Reserved';
+                $('lv-torch').textContent = m.torchReservedBytes ? `${(m.torchReservedBytes / 1048576).toFixed(0)} MiB` : '0 MiB (CPU)';
+              }
               $('lv-vram').textContent = msg.deltaMiB != null ? `+${msg.deltaMiB} MiB` : '0 MiB';
+              renderLivePhaseBreakdown(m);
               $('live-log').textContent =
-                `✓ 合成完成 · 音频 ${m.audioSeconds.toFixed(2)}s · ${m.chunks} 分片 · 首包 ${m.requestToFirstPcmMs.toFixed(1)} ms · 整句 ${m.totalMs.toFixed(1)} ms`;
+                `✓ 合成完成 · 音频 ${m.audioSeconds.toFixed(2)}s · ${m.chunks} 分片 · 首包 ${m.requestToFirstPcmMs.toFixed(1)} ms · 整句 ${m.totalMs.toFixed(1)} ms${msg.zeroTorch ? ' · Zero-PyTorch ✓' : ''}`;
             } else if (msg.type === 'error') {
-              $('live-log').textContent = msg.cancelled ? '■ 请求已被用户打断取消。' : `✗ 错误：${msg.message}`;
+              $('live-log').textContent = msg.cancelled ? '■ 请求已被打断取消。' : `✗ 错误：${msg.message}`;
             }
           }
         }
       } catch (err) {
-        $('live-log').textContent = `✗ 请求异常：${err.message}`;
+        if (err?.name !== 'AbortError') {
+          $('live-log').textContent = `✗ 请求异常：${err.message}`;
+        }
       } finally {
+        if (activeSynthController === controller) activeSynthController = null;
         await pollGpu();
       }
     };
@@ -2663,10 +3574,12 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         if (resp.ok) DATA = await resp.json();
       } catch {}
       renderMeta();
+      renderIgpuView();
       renderGpuView();
       renderCpuView();
       renderNpmSnippet();
       renderAudioCards();
+      syncLiveIgpuOptsVisibility();
       await pollGpu();
       setInterval(pollGpu, 2500);
     })();

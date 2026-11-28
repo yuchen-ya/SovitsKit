@@ -12,7 +12,7 @@ const paths=pack.files.map(f=>f.path);
 // Defense independent of package.json: never import private state through an expanded allowlist.
 for(const path of paths){
   inside(root,path);
-  if(!/^(?:dist\/[^/]+\.(?:js|d\.ts)|python\/[^/]+\.py|patches\/gpt-sovits-e91506f1\.patch|portable\/[^/]+\.(?:mjs|cmd)|licenses\/[^/]+\.txt|requirements\/(?:[^/]+\.txt|README\.md|(?:cpu|gpu)-inputs\.sources\.json)|scripts\/(?:prepare-runtime\.ps1|apply-upstream-patch\.py|(?:stage|verify)-runtime\.mjs|fetch-inputs\.mjs)|docs\/(?:benchmark|interfaces|engine-compatibility|portable-runtime|reference-features|developer-setup|models|releases\/0\.[12]\.0)\.md|README\.md|LICENSE|THIRD_PARTY_NOTICES\.md|package\.json)$/.test(path))throw Error('Unexpected package file: '+path);
+  if(!/^(?:dist\/[^/]+\.(?:js|d\.ts)|python\/[^/]+\.py|patches\/gpt-sovits-e91506f1\.patch|portable\/[^/]+\.(?:mjs|cmd)|licenses\/[^/]+\.txt|requirements\/(?:[^/]+\.txt|README\.md|(?:cpu|gpu)-inputs\.sources\.json)|scripts\/(?:prepare-runtime\.ps1|apply-upstream-patch\.py|service-windows\.ps1|(?:stage|verify)-runtime\.mjs|fetch-inputs\.mjs)|docs\/(?:benchmark|interfaces|engine-compatibility|portable-runtime|reference-features|developer-setup|models|releases\/0\.[123]\.0)\.md|README\.md|LICENSE|THIRD_PARTY_NOTICES\.md|package\.json)$/.test(path))throw Error('Unexpected package file: '+path);
   if(/\b[A-Z]:[\\/]|\\Users\\|miniconda3/i.test(await readFile(join(root,path),'utf8')))throw Error('Machine/private path in package: '+path);
 }
 await mkdir(dirname(out),{recursive:true});await mkdir(out);const entries=[];

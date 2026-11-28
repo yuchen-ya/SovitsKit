@@ -1,0 +1,9 @@
+# Minimal PyTorch-free Windows cp311 runtime dependencies for acceleration="ggml-ov-native".
+# Deliberately excludes torch, torchaudio, transformers, onnxruntime, jieba (duplicate), and fast-langdetect.
+openvino==2026.4.1
+numpy==1.26.4
+psutil==7.1.3
+pypinyin==0.55.0
+jieba_fast==0.53
+cn2an==0.5.23
+OpenCC==1.1.9

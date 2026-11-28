@@ -10,23 +10,31 @@ Relative paths resolve from the configuration file's directory. `init` generates
 | --- | --- | --- | --- |
 | `schemaVersion` | `1` | Required | Schema version (must be `1`) |
 | `backend` | `"python"` | Required | Runtime backend (must be `"python"`) |
-| `device` | `"cpu" \| "cuda"` | Required | Execution device; CUDA is never silently downgraded to CPU |
-| `acceleration` | `"none" \| "cuda-graph" \| "trt-speaker" \| "trt-gpt" \| "trt-gpt-sovits"` | `"none"` | Optional GPU acceleration (requires `device: "cuda"`) |
+| `device` | `"cpu" \| "cuda" \| "igpu"` | Required | Execution device; `cuda` never silently falls back to CPU; `igpu` isolates CUDA and enforces integrated GPU only |
+| `acceleration` | `"none" \| "cuda-graph" \| "trt-speaker" \| "trt-gpt" \| "trt-gpt-sovits" \| "ggml-ov" \| "ggml-ov-native" \| "ov-cpu"` | `"none"` | Backend acceleration mode (`trt-*` / `cuda-graph` require `cuda`; `ggml-ov*` require `igpu`; `ov-cpu` supports `cpu` or `igpu`) |
 | `trtGptDirectory` | `string` | Required for `trt-gpt` / `trt-gpt-sovits` | Directory containing `manifest.json` and `transformer.plan` |
 | `trtSovitsDirectory` | `string` | Required for `trt-gpt-sovits` | Directory containing `manifest.json`, `encoder.plan`, and `flow_decoder.plan` |
 | `trtSpeakerEngine` | `string` | Required for `trt-speaker` | Path to validated `speaker.plan` |
-| `g2pwDevice` | `"cpu" \| "cuda"` | `"cpu"` | G2PW polyphone model device; CPU FP32 is lossless and saves ~1.18 GiB VRAM |
-| `bertDevice` | `"cpu" \| "cuda"` | Follows `device` | 22-layer pruned BERT device; `"cuda"` = Tier A default, `"cpu"` = Tier B low-VRAM (+751 MiB) with automatic multi-sentence async prefetch |
-| `bertCpuDtype` | `"bf16" \| "fp32"` | `"bf16"` | Precision when BERT runs on CPU (`"fp32"` matches official CPU bit-for-bit) |
+| `ggmlGptDirectory` | `string` | Required for `ggml-ov` / `ggml-ov-native` | Directory containing `manifest.json`, `weights.ggsv`, and (for native) `gpt_aux.npz` / optional `prefill.onnx` |
+| `ggmlBinDirectory` | `string` | Optional (`SOVITSKIT_GGML_BIN_DIR`) | Directory containing `sovitskit_ggml_gpt.dll` and user-supplied `ggml-vulkan.dll` / `ggml*.dll` |
+| `ovSovitsDirectory` | `string` | Required for `ggml-ov` / `ggml-ov-native` / `ov-cpu` | Directory containing `manifest.json`, `encoder.onnx`, `flow_decoder.onnx`, and (for native) `sovits_aux.npz` |
+| `ovFrontendDirectory` | `string` | Required for `ggml-ov-native` | Directory containing `manifest.json`, `bert_22l.{xml,bin}`, `vocab.txt`, `g2pw.{xml,bin}` |
+| `referenceNativePath` | `string` | Required for `ggml-ov-native` | Path to `reference_native.npz` (or validated directory with `manifest.json`) |
+| `ovSovitsDevice` / `ovSovitsPrecision` / `ovBertPrecision` | `"cpu" \| "gpu"` / `"bf16" \| "f32"` | `"cpu"` / `"bf16"` / `"bf16"` | OpenVINO execution device & precision hints for SoVITS and 22-layer BERT |
+| `ovCacheDirectory` / `ovThreads` | `string` / `integer` | `stateDir/cache/openvino` / `threads` | OpenVINO compiled-model disk cache and inference thread count |
+| `gptPrefillDevice` / `pipelineOverlap` | `"igpu" \| "cpu"` / `boolean` | `"igpu"` / `true` | Optional CPU OpenVINO GPT prefill offload and dual-device AR/SoVITS streaming overlap |
+| `g2pwDevice` | `"cpu" \| "cuda"` | `"cpu"` | G2PW polyphone model device; CPU FP32 saves ~1.18 GiB VRAM on CUDA |
+| `bertDevice` | `"cpu" \| "cuda"` | Follows `device` | 22-layer pruned BERT device; `"cuda"` = Tier A default, `"cpu"` = Tier B low-VRAM (+751 MiB warm / +1,132 MiB peak) with automatic multi-sentence async prefetch |
+| `bertCpuDtype` | `"bf16" \| "fp32"` | `"bf16"` | Precision when BERT runs on CPU |
 | `cacheSpeaker` | `boolean` | `true` in `init` | Cache speaker embedding for fixed reference audio across requests |
 | `retainCudaCache` | `boolean` | `true` on CUDA | Keep PyTorch CUDA allocator cache resident between requests |
 | `trtCudaGraph` | `boolean` | `true` | Enable single-step CUDA Graph capture for TRT GPT AR |
 | `referenceFeaturesDirectory` | `string` | Optional | Persistent reference feature cache directory inside `stateDir/cache` (see [reference-features.md](reference-features.md)) |
 | `python` | `string` | Required | Path to independent Windows x64 CPython 3.11 executable |
-| `source` | `string` | Required | Dedicated upstream GPT-SoVITS copy inside `stateDir/runtimes` |
+| `source` | `string` | Required (optional in `ggml-ov-native`) | Dedicated upstream GPT-SoVITS copy inside `stateDir/runtimes` |
 | `stateDir` | `string` | Required | Private state root (`.sovitskit`) |
-| `models` | `{ gpt, sovits, bert, hubert }` | Required | Paths to V2ProPlus weights and BERT/HuBERT directories |
-| `reference` | `{ audio, text, language }` | Required | Fixed reference WAV path, exact transcript, and language code (`"zh"`) |
+| `models` | `{ gpt, sovits, bert, hubert }` | Required (optional in `ggml-ov-native`) | Paths to V2ProPlus weights and BERT/HuBERT directories |
+| `reference` | `{ audio, text, language }` | Required (optional in `ggml-ov-native`) | Fixed reference WAV path, exact transcript, and language code (`"zh"`) |
 | `threads` | `integer (1..64)` | `4` in `init` | `OMP_NUM_THREADS` / `MKL_NUM_THREADS` / `torch.set_num_threads` |
 | `timeoutMs` | `integer (>= 1000)` | `600000` in `init` | IPC event timeout in milliseconds |
 
@@ -62,22 +70,29 @@ try {
 - **WAV output**: `session.synthesize(request, outPath)` consumes the same stream into an exclusively created `.part` file, writes the WAV header on completion, publishes without overwriting existing files, and deletes `.part` on cancellation.
 - **Lifecycle & Metrics**: `session.status` is `'ready' | 'failed' | 'closed'`. `session.runtimeInfo` exposes `device`, `bertDevice`, `bertCpuDtype`, `g2pwDevice`, `onnxCpuOnly`, `accelerationRequested`, `trtModules`, `torchModules`, `packages`, and load timings. `stream.completed` resolves to `Metrics`, including `requestToFirstPcmMs`, `totalMs`, `audioSeconds`, `rtf`, `chunks`, `accelerationUsed`, `fallbackReason`, `speakerEmbeddingCalls`/`CacheHits`, and CUDA allocator telemetry (`torchPeakAllocatedBytes`, `torchAllocatedDeltaBytes`, `torchAllocatedBytes`, `torchReservedBytes`; `null` on CPU). `session.close()` terminates the worker process; restart a failed Session explicitly.
 
-## Independent Loopback HTTP Service
+## Independent Loopback HTTP Service & Supervised Daemon
 
 ```powershell
+# Basic single-session server (rejects concurrent requests with 409)
 .\node_modules\.bin\sovitskit.cmd serve --config sovitskit.local.json --port 9879
+
+# Supervised resident daemon with startup warmup, preemption, rotating log & named-pipe stop
+.\node_modules\.bin\sovitskit.cmd serve --config sovitskit.local.json --port 9879 `
+  --supervised --warmup --busy-policy preempt `
+  --log-file .sovitskit/logs/service.log --control-file .sovitskit/service.control.json
+.\node_modules\.bin\sovitskit.cmd serve-stop --control-file .sovitskit/service.control.json
 ```
 
-Default bind is `127.0.0.1:9879`; only loopback hosts (`127.0.0.1`, `::1`, `localhost`) are accepted. SDK callers can invoke `createLocalServer(session, { port: 0 })` for an ephemeral port (its `close()` stops HTTP and cancels any active request; the caller still closes `session`).
+Default bind is `127.0.0.1:9879`; only loopback hosts (`127.0.0.1`, `::1`, `localhost`) are accepted. SDK callers can wrap a config with `SupervisedSession.start(config, options)` (auto-warmup + crash recovery) and pass it to `createLocalServer(session, { port: 0, busyPolicy: 'reject' | 'queue' | 'preempt', queueCapacity })`. Windows background logon service management is provided in `scripts/service-windows.ps1` (`install` / `start` / `stop` / `status` / `logs` / `uninstall`).
 
 | Endpoint | Contract |
 | --- | --- |
-| `GET /health` | Returns `200` (`ready`) or `503` (unavailable/closing) with `{ status, busy, requestId, model: "default", queueCapacity: 0, backend }`. Omits filesystem paths and raw worker errors. |
+| `GET /health` | Returns `200` (`ready`) or `503` (starting/recovering/unavailable/closing) with `{ status, busy, requestId, model: "default", queueCapacity, busyPolicy, backend, supervisor }`. Omits filesystem paths and raw worker errors. |
 | `POST /v1/audio/speech` | Streams raw mono S16LE PCM (`content-type: audio/pcm`). Accepts `input` or `text`, `model: "default"`, `voice: "default"`, `response_format: "pcm"`, `language`, `request_id`, and sampling fields (`seed`, `top_k`, `top_p`, `temperature` at top level or inside `generation`). |
 | `POST /v1/audio/cancel` | `{ "request_id": "..." }`; cancels only if the active request matches and returns `{ request_id, cancelled }`. |
 
 ### HTTP Operational Rules
 
 - **Response headers**: `x-request-id`, `x-tts-request-id`, `x-tts-sample-rate`, `x-tts-sample-format: s16le`, `x-tts-channels: 1` (emitted with the first validated PCM chunk). Network reads may split 2-byte samples; clients should carry any trailing odd byte to the next read.
-- **Concurrency & limits**: Zero wait queue — concurrent requests return `409`. JSON bodies are capped at 64 KiB. `request_id` must match `/^[A-Za-z0-9_.:-]{1,128}$/`. Non-streaming mode, `speed !== 1`, arbitrary `model`/`voice`, and MP3/WAV transcoding are rejected with `400`.
+- **Concurrency & limits**: Controlled by `--busy-policy`: `reject` (default, returns `409`), `queue` (bounded FIFO up to `--queue-capacity`), or `preempt` (cancels active utterance cleanly and serves newest request). JSON bodies are capped at 64 KiB. `request_id` must match `/^[A-Za-z0-9_.:-]{1,128}$/`. Non-streaming mode, `speed !== 1`, arbitrary `model`/`voice`, and MP3/WAV transcoding are rejected with `400`.
 - **Disconnect & security**: Client disconnect cancels the active request (if headers were already sent, the response stream terminates as partial audio). Only loopback `Host` headers and same-origin requests are accepted. Set `SOVITSKIT_WORKER_STDERR=1` explicitly for private diagnostic stderr forwarding; worker environment strips unrelated tokens and proxy credentials.

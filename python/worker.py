@@ -3,6 +3,7 @@ Private process protocol: config line, ready, request lines, PCM16 events, done.
 """
 import base64
 import contextlib
+import gc
 import json
 import os
 from pathlib import Path
@@ -58,8 +59,30 @@ def _ensure_module_device(module, device, dtype=None):
     return False
 
 
+def _process_rss_mib():
+    try:
+        import psutil
+        return round(psutil.Process().memory_info().rss / (1024.0 * 1024.0), 2)
+    except Exception:
+        return None
+
+
+def _clear_module_weights(module):
+    if module is None:
+        return
+    for sub in module.modules():
+        for name in list(sub._parameters.keys()):
+            sub._parameters[name] = None
+        for name in list(sub._buffers.keys()):
+            sub._buffers[name] = None
+
+
+def resolve_torch_device(config):
+    return "cpu" if config["device"] == "igpu" else config["device"]
+
+
 def resolve_g2pw_device(config, env=None):
-    if config["device"] == "cpu":
+    if config["device"] in ("cpu", "igpu"):
         return "cpu"
     explicit = config.get("g2pwDevice")
     if explicit in ("cpu", "cuda"):
@@ -83,13 +106,14 @@ def resolve_ready_device_telemetry(config, tts_configs, tts_cfg_dict, effective_
 def build_tts_config_dict(config, env=None):
     env_map = os.environ if env is None else env
     is_cuda = config["device"] == "cuda"
+    torch_device = resolve_torch_device(config)
     accel = config.get("acceleration", "none")
     check_gpt = bool(env_map.get("SOVITSKIT_CHECK_GPT"))
     capture_sovits = bool(env_map.get("SOVITSKIT_CAPTURE_SOVITS"))
-    bert_device = config.get("bertDevice") or config["device"]
+    bert_device = "cpu" if config["device"] in ("cpu", "igpu") else (config.get("bertDevice") or config["device"])
     bert_cpu_dtype = config.get("bertCpuDtype") or "bf16"
     return dict(
-        device=config["device"],
+        device=torch_device,
         is_half=is_cuda,
         version="v2ProPlus",
         t2s_weights_path=config["models"]["gpt"],
@@ -102,6 +126,195 @@ def build_tts_config_dict(config, env=None):
         bert_device=bert_device,
         bert_cpu_dtype=bert_cpu_dtype,
     )
+
+
+def release_replaced_t2s_weights(tts, ggml_gpt, skip_fallback=False):
+    """Release redundant PyTorch T2S transformer layers when GgmlTransformer is active."""
+    import torch
+    released = []
+    if ggml_gpt is None:
+        return released
+    t2s_inner = getattr(getattr(tts, "t2s_model", None), "model", None)
+    if t2s_inner is not None:
+        h = getattr(t2s_inner, "h", None)
+        if isinstance(h, torch.nn.Module):
+            _clear_module_weights(h)
+            t2s_inner.h = None
+            released.append("t2s.h")
+    if not skip_fallback:
+        fb = getattr(ggml_gpt, "fallback", None)
+        if fb is not None:
+            if isinstance(fb, torch.nn.Module):
+                _clear_module_weights(fb)
+            elif hasattr(fb, "blocks"):
+                for block in getattr(fb, "blocks", ()):
+                    if isinstance(block, torch.nn.Module):
+                        _clear_module_weights(block)
+            ggml_gpt.fallback = None
+            released.append("t2s.fallback")
+    if released:
+        gc.collect()
+    return released
+
+
+class _LazySVProxy:
+    """Placeholder SV wrapper when ERes2Net loading is skipped or unloaded for RSS slimming."""
+
+    def __init__(self, loader_fn, prompt_cache_fn):
+        self._loader_fn = loader_fn
+        self._prompt_cache_fn = prompt_cache_fn
+        self._real = None
+        self.embedding_model = None
+        self.is_half = False
+
+    def ensure_loaded(self):
+        if self._real is None or getattr(self._real, "embedding_model", None) is None:
+            self._real = self._loader_fn()
+            self.embedding_model = getattr(self._real, "embedding_model", None)
+            self.is_half = bool(getattr(self._real, "is_half", False))
+        return self._real
+
+    def compute_embedding3(self, wav, *args, **kwargs):
+        cache = self._prompt_cache_fn()
+        cached_sv = cache.get("sv_emb") if isinstance(cache, dict) else None
+        if cached_sv is not None:
+            if isinstance(cached_sv, (list, tuple)) and len(cached_sv) > 0:
+                return cached_sv[0]
+            return cached_sv
+        real = self.ensure_loaded()
+        return real.compute_embedding3(wav, *args, **kwargs)
+
+    def unload(self):
+        if self._real is not None:
+            emb = getattr(self._real, "embedding_model", None)
+            if emb is not None:
+                _clear_module_weights(emb)
+                self._real.embedding_model = None
+            self._real = None
+        self.embedding_model = None
+        gc.collect()
+
+
+class ReferenceRssLifecycle:
+    """Manages skip-load and post-warmup unloading of HuBERT and ERes2Net on CPU/iGPU."""
+
+    def __init__(self, config, probe_result=None):
+        self.config = config
+        self.probe = probe_result or dict(valid=False, hasSvEmb=False, reason=None)
+        self.skipped_hubert = False
+        self.skipped_sv = False
+        self.unloaded_hubert = False
+        self.unloaded_sv = False
+        self._orig_init_hubert = None
+        self._orig_init_sv = None
+        self._tts = None
+        self._sv_proxy = None
+
+    def install_init_hooks(self, tts_cls):
+        self._orig_init_hubert = tts_cls.init_cnhuhbert_weights
+        self._orig_init_sv = tts_cls.init_sv_model
+        if not self.probe.get("valid"):
+            return
+        ctrl = self
+
+        def skipped_init_hubert(tts_self, base_path):
+            tts_self.cnhuhbert_model = None
+            ctrl.skipped_hubert = True
+
+        tts_cls.init_cnhuhbert_weights = skipped_init_hubert
+
+        if self.probe.get("hasSvEmb"):
+            def skipped_init_sv(tts_self):
+                def _load_real_sv():
+                    tts_self.sv_model = None
+                    ctrl._orig_init_sv(tts_self)
+                    return tts_self.sv_model
+
+                proxy = _LazySVProxy(_load_real_sv, lambda: getattr(tts_self, "prompt_cache", {}))
+                ctrl._sv_proxy = proxy
+                tts_self.sv_model = proxy
+                ctrl.skipped_sv = True
+
+            tts_cls.init_sv_model = skipped_init_sv
+
+    def restore_init_hooks(self, tts_cls):
+        if self._orig_init_hubert is not None:
+            tts_cls.init_cnhuhbert_weights = self._orig_init_hubert
+        if self._orig_init_sv is not None:
+            tts_cls.init_sv_model = self._orig_init_sv
+
+    def attach(self, tts):
+        self._tts = tts
+        orig_set_prompt_semantic = tts._set_prompt_semantic
+        ctrl = self
+
+        def lazy_set_prompt_semantic(ref_wav_path):
+            if tts.cnhuhbert_model is None and ctrl._orig_init_hubert is not None:
+                ctrl._orig_init_hubert(tts, tts.configs.cnhuhbert_base_path)
+                ctrl.unloaded_hubert = False
+            return orig_set_prompt_semantic(ref_wav_path)
+
+        tts._set_prompt_semantic = lazy_set_prompt_semantic
+
+        # Ensure sv_model supports unload + transparent reload even when loaded at startup.
+        if getattr(tts, "sv_model", None) is not None and not isinstance(tts.sv_model, _LazySVProxy):
+            real_sv = tts.sv_model
+
+            def _reload_sv():
+                tts.sv_model = None
+                ctrl._orig_init_sv(tts)
+                return tts.sv_model
+
+            orig_compute = real_sv.compute_embedding3
+
+            def resilient_compute(wav, *args, **kwargs):
+                if getattr(real_sv, "embedding_model", None) is None:
+                    reloaded = _reload_sv()
+                    real_sv.embedding_model = getattr(reloaded, "embedding_model", None)
+                    tts.sv_model = real_sv
+                return orig_compute(wav, *args, **kwargs)
+
+            real_sv.compute_embedding3 = resilient_compute
+
+    def unload_after_request(self, speaker_cache_ready=False):
+        import torch
+        unloaded = []
+        if self._tts is None:
+            return unloaded
+        if self._tts.prompt_cache.get("ref_audio_path") is not None:
+            hubert = getattr(self._tts, "cnhuhbert_model", None)
+            if isinstance(hubert, torch.nn.Module):
+                _clear_module_weights(hubert)
+                self._tts.cnhuhbert_model = None
+                self.unloaded_hubert = True
+                unloaded.append("cnhuhbert")
+        sv_cached = speaker_cache_ready or (self._tts.prompt_cache.get("sv_emb") is not None)
+        if sv_cached:
+            sv = getattr(self._tts, "sv_model", None)
+            if isinstance(sv, _LazySVProxy):
+                if sv.embedding_model is not None:
+                    sv.unload()
+                    self.unloaded_sv = True
+                    unloaded.append("sv.embedding_model")
+            elif sv is not None:
+                emb = getattr(sv, "embedding_model", None)
+                if isinstance(emb, torch.nn.Module):
+                    _clear_module_weights(emb)
+                    sv.embedding_model = None
+                    self.unloaded_sv = True
+                    unloaded.append("sv.embedding_model")
+        if unloaded:
+            gc.collect()
+        return unloaded
+
+    def summary(self):
+        return dict(
+            probeValid=bool(self.probe.get("valid")),
+            skippedHubert=self.skipped_hubert,
+            skippedSv=self.skipped_sv,
+            unloadedHubert=self.unloaded_hubert,
+            unloadedSv=self.unloaded_sv,
+        )
 
 
 def restore_deferred_t2s_model(tts, device, is_half=True):
@@ -332,6 +545,12 @@ def emit(event, **fields):
 def main():
     started = time.perf_counter()
     config = json.loads(sys.stdin.readline())
+    if config["device"] in ("cpu", "igpu"):
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    if config["device"] == "igpu" and "VK_LOADER_LAYERS_DISABLE" not in os.environ:
+        os.environ["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
+    if config.get("ggmlBinDirectory") and "SOVITSKIT_GGML_BIN_DIR" not in os.environ:
+        os.environ["SOVITSKIT_GGML_BIN_DIR"] = str(config["ggmlBinDirectory"])
     marker=os.environ.get('SOVITSKIT_START_MARKER')
     if marker:
         with open(marker,'x',encoding='utf8') as f: json.dump(dict(pid=os.getpid(),parentPid=os.getppid(),executable=sys.executable),f)
@@ -397,9 +616,28 @@ def main():
         cfg = TTS_Config({"custom": tts_cfg_dict})
         cfg.configs_path = str(Path(config["stateDir"]) / "runtime-infer.yaml")
         for name in ["init_t2s_weights","init_vits_weights","init_bert_weights","init_cnhuhbert_weights","init_sv_model","set_ref_audio","_set_prompt_semantic","_set_ref_spec"]: hook(TTS,name,"tts."+name)
+        ref_rss_lifecycle = None
+        use_rss_slimming = config["device"] == "igpu" or config.get("acceleration") in ("ggml-ov", "ov-cpu")
+        if use_rss_slimming:
+            probe_result = dict(valid=False, hasSvEmb=False, reason=None)
+            if config.get("referenceFeaturesDirectory") and config.get("reference", {}).get("audio"):
+                from reference_cache import probe_reference_cache
+                probe_result = probe_reference_cache(
+                    config["referenceFeaturesDirectory"],
+                    config,
+                    config["reference"]["audio"],
+                )
+            ref_rss_lifecycle = ReferenceRssLifecycle(config, probe_result=probe_result)
+            ref_rss_lifecycle.install_init_hooks(TTS)
         mark("models.initialize.start")
-        tts = TTS(cfg)
+        try:
+            tts = TTS(cfg)
+        finally:
+            if ref_rss_lifecycle is not None:
+                ref_rss_lifecycle.restore_init_hooks(TTS)
         mark("models.initialize.end")
+        if ref_rss_lifecycle is not None:
+            ref_rss_lifecycle.attach(tts)
         hook(tts.text_preprocessor,"segment_and_extract_feature_for_text","text.extract")
         install_components(tts,upstream)
         reference_features=None
@@ -467,6 +705,41 @@ def main():
                 trt_error=f'TRT speaker unavailable; PyTorch speaker encoder used: {exc}'
                 print(trt_error,file=sys.stderr)
             trt_load_ms=(time.perf_counter()-start)*1000
+        ggml_gpt = None
+        ggml_gpt_error = None
+        ggml_gpt_load_ms = 0.0
+        if config.get("acceleration") == "ggml-ov":
+            start = time.perf_counter()
+            try:
+                from ggml_gpt import GgmlTransformer
+                ggml_gpt = GgmlTransformer(config["ggmlGptDirectory"], config, tts.t2s_model.model.t2s_transformer)
+                tts.t2s_model.model.t2s_transformer = ggml_gpt
+            except (ImportError, RuntimeError, OSError, ValueError, KeyError) as exc:
+                ggml_gpt_error = f"GGML GPT unavailable; PyTorch GPT used: {exc}"
+                print(ggml_gpt_error, file=sys.stderr)
+            ggml_gpt_load_ms = (time.perf_counter() - start) * 1000
+        ov_voice = None
+        ov_voice_error = None
+        ov_sovits_load_ms = 0.0
+        if config.get("acceleration") in ("ggml-ov", "ov-cpu"):
+            start = time.perf_counter()
+            try:
+                import ov_sovits
+                hook(ov_sovits, "sha256", "ov.sovits.sha256")
+                from ov_sovits import OvSovitsModules
+                ov_voice = OvSovitsModules(config["ovSovitsDirectory"], config, tts.vits_model)
+            except (ImportError, RuntimeError, OSError, ValueError, KeyError) as exc:
+                ov_voice_error = f"OpenVINO SoVITS unavailable; PyTorch acoustic path used: {exc}"
+                print(ov_voice_error, file=sys.stderr)
+            ov_sovits_load_ms = (time.perf_counter() - start) * 1000
+        if ggml_gpt is not None and not os.environ.get("SOVITSKIT_CHECK_GPT"):
+            release_replaced_t2s_weights(tts, ggml_gpt, skip_fallback=False)
+        if (
+            ov_voice is not None
+            and not os.environ.get("SOVITSKIT_CAPTURE_SOVITS")
+            and not os.environ.get("SOVITSKIT_KEEP_TORCH_WEIGHTS")
+        ):
+            ov_voice.release_replaced_torch_weights(tts.vits_model)
         if config["device"] == "cuda":
             share_trt_device_memory(trt_gpt, trt_voice)
             offload_trt_replaced_weights(
@@ -478,15 +751,18 @@ def main():
             )
             if trt_gpt is not None or trt_voice is not None:
                 torch.cuda.empty_cache()
-        if str(tts.configs.device) != config["device"]:
+        expected_torch_device = resolve_torch_device(config)
+        if str(tts.configs.device) != expected_torch_device:
             raise RuntimeError("Runtime device changed unexpectedly")
         counts = {"calls": 0, "ms": 0.0}
         speaker_cache={}
+        cache_speaker_enabled = bool(config.get('cacheSpeaker', config['device'] == 'igpu'))
         original = tts.sv_model.compute_embedding3
         def measured(*args, **kwargs):
             wav=args[0]
-            key=(id(tts.sv_model.embedding_model),id(wav),wav._version)
-            if config.get('cacheSpeaker') and speaker_cache.get('key')==key:
+            model_key = id(tts.sv_model) if ref_rss_lifecycle is not None else id(tts.sv_model.embedding_model)
+            key=(model_key,id(wav),wav._version)
+            if cache_speaker_enabled and speaker_cache.get('key')==key:
                 counts['hits']+=1
                 return speaker_cache['value']
             if ref_lifecycle is not None:
@@ -494,37 +770,39 @@ def main():
             t0 = time.perf_counter()
             if config["device"] == "cuda": torch.cuda.synchronize()
             value = original(*args, **kwargs)
-            if config.get('cacheSpeaker'):
-                speaker_cache.update(key=(id(tts.sv_model.embedding_model),id(wav),wav._version),wav=wav,value=value)
+            if cache_speaker_enabled:
+                speaker_cache.update(key=(model_key,id(wav),wav._version),wav=wav,value=value)
             if config["device"] == "cuda": torch.cuda.synchronize()
             counts["calls"] += 1
             counts["ms"] += (time.perf_counter() - t0) * 1000
             return value
         tts.sv_model.compute_embedding3 = measured
-        if trt_gpt and os.environ.get('SOVITSKIT_CHECK_GPT'):
-            prefill_original=trt_gpt.process_prompt
-            decode_original=trt_gpt.decode_next_token
+        checked_gpt = trt_gpt or ggml_gpt
+        if checked_gpt and os.environ.get('SOVITSKIT_CHECK_GPT') and getattr(checked_gpt, 'fallback', None) is not None:
+            prefill_original=checked_gpt.process_prompt
+            decode_original=checked_gpt.decode_next_token
             checked={}
             def compare(name,a,b):
                 a=a.float(); b=b.float(); err=(a-b).square().mean().sqrt()/a.square().mean().sqrt().clamp_min(1e-6)
                 print(f'GPTCHECK {name}: relativeRMSE={err.item()} maxAbs={(a-b).abs().max().item()}',file=sys.stderr,flush=True)
             def prefill_check(x,mask,padding=None,*args):
-                expected=trt_gpt.fallback.process_prompt(x,mask,padding,*args)
+                expected=checked_gpt.fallback.process_prompt(x,mask,padding,*args)
                 checked.update(k=expected[1],v=expected[2],steps=0)
                 actual=prefill_original(x,mask,padding,*args)
                 compare('prefill.hidden',expected[0],actual[0])
-                for i in [0,12,23]: compare(f'prefill.k.{i}',expected[1][i],actual[1][i][:,:x.shape[1]])
+                if trt_gpt:
+                    for i in [0,12,23]: compare(f'prefill.k.{i}',expected[1][i],actual[1][i][:,:x.shape[1]])
                 return actual
             def decode_check(x,k,v,*args,**kw):
                 actual=decode_original(x,k,v,*args,**kw)
                 if checked['steps']<3:
-                    expected=trt_gpt.fallback.decode_next_token(x,checked['k'],checked['v'],*args,**kw)
+                    expected=checked_gpt.fallback.decode_next_token(x,checked['k'],checked['v'],*args,**kw)
                     checked.update(k=expected[1],v=expected[2])
                     compare('step.hidden.'+str(checked['steps']),expected[0],actual[0])
                     checked['steps']+=1
                 return actual
-            trt_gpt.process_prompt=prefill_check
-            trt_gpt.decode_next_token=decode_check
+            checked_gpt.process_prompt=prefill_check
+            checked_gpt.decode_next_token=decode_check
         if os.environ.get('SOVITSKIT_CAPTURE_SOVITS'):
             captured={}
             for label,part in [('encoder',tts.vits_model.enc_p),('flow',tts.vits_model.flow),('decoder',tts.vits_model.dec)]:
@@ -589,9 +867,9 @@ def main():
                     yield value
             tts.t2s_model.model.infer_panel_naive=timed_ar
             tts.vits_model.decode_streaming=timed('sovitsStreamingMs',tts.vits_model.decode_streaming)
-            if trt_voice and getattr(trt_voice,'fused_flow_decoder',False):
+            if (trt_voice and getattr(trt_voice,'fused_flow_decoder',False)) or (ov_voice and getattr(ov_voice,'fused_flow_decoder',False)):
                 tts.vits_model._flow_and_decode=timed('waveGeneratorMs',tts.vits_model._flow_and_decode)
-            else:
+            elif getattr(tts.vits_model, 'dec', None) is not None:
                 tts.vits_model.dec.forward=timed('waveGeneratorMs',tts.vits_model.dec.forward)
     requests=queue.Queue(); controls={}; control_lock=threading.Lock(); active_cancel=None
     def read_requests():
@@ -630,87 +908,186 @@ def main():
                 return metadata.version("onnxruntime-gpu")
             return "unknown"
     ready_devices = resolve_ready_device_telemetry(config, tts.configs, tts_cfg_dict, effective_g2pw_device)
+    ggml_modules = ['gpt-transformer-prefill', 'gpt-transformer-step-24-layers'] if ggml_gpt else []
+    ov_modules = ['sovits-acoustic-encoder-core', 'sovits-flow-decoder'] if ov_voice else []
+    igpu_device = getattr(ggml_gpt, 'device_name', None) if ggml_gpt else None
+    ov_sovits_device = ov_voice.ov_device_pref if ov_voice else (config.get('ovSovitsDevice') if config.get('acceleration') in ('ggml-ov', 'ov-cpu') else None)
+    ov_sovits_device_name = ov_voice.device_name if ov_voice else None
+    ov_sovits_precision = ov_voice.precision if ov_voice else (config.get('ovSovitsPrecision') if config.get('acceleration') in ('ggml-ov', 'ov-cpu') else None)
+    package_names = ["torch", "torchaudio", "transformers", "onnxruntime", "numpy"]
+    if ov_voice or config["device"] == "igpu" or config.get("acceleration") in ("ggml-ov", "ov-cpu"):
+        package_names.append("openvino")
     mark("runtime.ready")
-    emit("ready", loadMs=(time.perf_counter() - started) * 1000, device=config["device"], **ready_devices, pid=os.getpid(), executable=sys.executable, prefix=sys.prefix, python=sys.version, packages={name: version(name) for name in ["torch", "torchaudio", "transformers", "onnxruntime", "numpy"]}, accelerationRequested=config.get("acceleration", "none"), trtSpeakerLoadMs=trt_load_ms, trtGptLoadMs=gpt_load_ms, trtSovitsLoadMs=voice_load_ms, trtModules=(['speaker-encoder-forward3'] if trt_encoder else [])+(['gpt-transformer-prefill','gpt-transformer-step-24-layers'] if trt_gpt else [])+(['sovits-acoustic-encoder-core','sovits-flow-decoder'] if (trt_voice and getattr(trt_voice,'fused_flow_decoder',False)) else (['sovits-acoustic-encoder-core','sovits-reverse-flow','sovits-waveform-decoder'] if trt_voice else [])), torchModules=['kaldi-fbank','gpt-embedding-predict-sampling','sovits-overlap-projection-noise-reference','bert','hubert']+([] if trt_gpt else ['gpt-transformer'])+([] if trt_voice else ['sovits-encoder-flow-decoder']), flashAttention=False, gpu=torch.cuda.get_device_name() if config["device"] == "cuda" else None)
-    while True:
-        item=requests.get()
-        if item is None: break
-        if isinstance(item,Exception): raise item
-        req,active_cancel=item
-        mark("request.start",requestId=req["id"])
-        if reference_features: reference_features.begin_request()
-        counts.update(calls=0, ms=0.0, hits=0)
-        profile.clear()
-        acceleration.update(setupMs=0.0, calls=0, used="none", fallback=None)
-        if trt_encoder:
-            trt_encoder.calls=0
-            trt_encoder.fallback_calls=0
-            trt_encoder.fallback_reason=None
-        if trt_gpt:
-            trt_gpt.prefill.calls=0; trt_gpt.step.calls=0; trt_gpt.fallback_calls=0
-            trt_gpt.graph_replays=0; trt_gpt.graph_setup_ms=0.0
-        if trt_voice: trt_voice.calls=0; trt_voice.fallback_calls=0
-        cuda = config["device"] == "cuda"
-        if cuda:
-            torch.cuda.reset_peak_memory_stats()
-            before = torch.cuda.memory_allocated()
-        with contextlib.redirect_stdout(sys.stderr), (torch.cuda.stream(inference_stream) if inference_stream else contextlib.nullcontext()):
-            if ref_lifecycle is not None:
-                ref_lifecycle.before_request(config["reference"]["audio"])
-            inputs = dict(text=req["text"], text_lang=req.get("language", "zh"), ref_audio_path=config["reference"]["audio"], prompt_text=config["reference"]["text"], prompt_lang=config["reference"]["language"], seed=req["seed"], top_k=req["topK"], top_p=req["topP"], temperature=req["temperature"], batch_size=1, text_split_method="cut5", split_bucket=False, parallel_infer=True, streaming_mode=req.get("streaming", False), return_fragment=False, use_cuda_graph=config.get("acceleration") == "cuda-graph", use_flash_attention=False)
-            gen=tts.run(inputs)
-            was_cancelled=False
-            try:
-                check_cancel()
-                for sr, pcm in gen:
+    emit(
+        "ready",
+        loadMs=(time.perf_counter() - started) * 1000,
+        device=config["device"],
+        **ready_devices,
+        pid=os.getpid(),
+        executable=sys.executable,
+        prefix=sys.prefix,
+        python=sys.version,
+        packages={name: version(name) for name in package_names},
+        accelerationRequested=config.get("acceleration", "none"),
+        trtSpeakerLoadMs=trt_load_ms,
+        trtGptLoadMs=gpt_load_ms,
+        trtSovitsLoadMs=voice_load_ms,
+        ggmlGptLoadMs=ggml_gpt_load_ms,
+        ovSovitsLoadMs=ov_sovits_load_ms,
+        igpuDevice=igpu_device,
+        ovSovitsDevice=ov_sovits_device,
+        ovSovitsDeviceName=ov_sovits_device_name,
+        ovSovitsPrecision=ov_sovits_precision,
+        ggmlModules=ggml_modules,
+        ovModules=ov_modules,
+        rssMiB=_process_rss_mib(),
+        trtModules=(['speaker-encoder-forward3'] if trt_encoder else [])+(['gpt-transformer-prefill','gpt-transformer-step-24-layers'] if trt_gpt else [])+(['sovits-acoustic-encoder-core','sovits-flow-decoder'] if (trt_voice and getattr(trt_voice,'fused_flow_decoder',False)) else (['sovits-acoustic-encoder-core','sovits-reverse-flow','sovits-waveform-decoder'] if trt_voice else [])),
+        torchModules=['kaldi-fbank','gpt-embedding-predict-sampling','sovits-overlap-projection-noise-reference','bert','hubert']+([] if (trt_gpt or ggml_gpt) else ['gpt-transformer'])+([] if (trt_voice or ov_voice) else ['sovits-encoder-flow-decoder']),
+        flashAttention=False,
+        gpu=torch.cuda.get_device_name() if config["device"] == "cuda" else None,
+    )
+    try:
+        while True:
+            item=requests.get()
+            if item is None: break
+            if isinstance(item,Exception): raise item
+            req,active_cancel=item
+            mark("request.start",requestId=req["id"])
+            if reference_features: reference_features.begin_request()
+            counts.update(calls=0, ms=0.0, hits=0)
+            profile.clear()
+            acceleration.update(setupMs=0.0, calls=0, used="none", fallback=None)
+            if trt_encoder:
+                trt_encoder.calls=0
+                trt_encoder.fallback_calls=0
+                trt_encoder.fallback_reason=None
+            if trt_gpt:
+                trt_gpt.prefill.calls=0; trt_gpt.step.calls=0; trt_gpt.fallback_calls=0
+                trt_gpt.graph_replays=0; trt_gpt.graph_setup_ms=0.0
+            if trt_voice: trt_voice.calls=0; trt_voice.fallback_calls=0
+            if ggml_gpt:
+                ggml_gpt.prefill_calls=0; ggml_gpt.step_calls=0; ggml_gpt.fallback_calls=0
+            if ov_voice:
+                ov_voice.calls=0; ov_voice.fallback_calls=0
+            cuda = config["device"] == "cuda"
+            if cuda:
+                torch.cuda.reset_peak_memory_stats()
+                before = torch.cuda.memory_allocated()
+            with contextlib.redirect_stdout(sys.stderr), (torch.cuda.stream(inference_stream) if inference_stream else contextlib.nullcontext()):
+                if ref_lifecycle is not None:
+                    ref_lifecycle.before_request(config["reference"]["audio"])
+                inputs = dict(text=req["text"], text_lang=req.get("language", "zh"), ref_audio_path=config["reference"]["audio"], prompt_text=config["reference"]["text"], prompt_lang=config["reference"]["language"], seed=req["seed"], top_k=req["topK"], top_p=req["topP"], temperature=req["temperature"], batch_size=1, text_split_method="cut5", split_bucket=False, parallel_infer=True, streaming_mode=req.get("streaming", False), return_fragment=False, use_cuda_graph=config.get("acceleration") == "cuda-graph", use_flash_attention=False)
+                gen=tts.run(inputs)
+                was_cancelled=False
+                try:
                     check_cancel()
-                    if pcm.dtype.kind != "i" or pcm.dtype.itemsize != 2 or pcm.ndim != 1:
-                        raise RuntimeError("Expected upstream mono PCM16")
-                    mark("request.pcm",requestId=req["id"],pcmBytes=pcm.nbytes)
-                    emit("pcm", id=req['id'],sampleRate=int(sr), data=base64.b64encode(pcm.astype("<i2", copy=False).tobytes()).decode("ascii"))
-            except RequestCancelled: was_cancelled=True
-            finally:
-                gen.close()
-                with control_lock: controls.pop(req['id'],None)
-            if was_cancelled:
-                if cuda: torch.cuda.synchronize()
-                emit('cancelled',id=req['id'])
-                continue
-            if ref_lifecycle is not None:
-                ref_lifecycle.offload_after_request(
-                    speaker_cache_ready=bool(speaker_cache),
-                    ge_cache_ready=getattr(tts.vits_model, '_ge_cache', None) is not None,
+                    for sr, pcm in gen:
+                        check_cancel()
+                        if pcm.dtype.kind != "i" or pcm.dtype.itemsize != 2 or pcm.ndim != 1:
+                            raise RuntimeError("Expected upstream mono PCM16")
+                        mark("request.pcm",requestId=req["id"],pcmBytes=pcm.nbytes)
+                        emit("pcm", id=req['id'],sampleRate=int(sr), data=base64.b64encode(pcm.astype("<i2", copy=False).tobytes()).decode("ascii"))
+                except RequestCancelled: was_cancelled=True
+                finally:
+                    gen.close()
+                    with control_lock: controls.pop(req['id'],None)
+                if was_cancelled:
+                    if cuda: torch.cuda.synchronize()
+                    emit('cancelled',id=req['id'])
+                    continue
+                if ref_lifecycle is not None:
+                    ref_lifecycle.offload_after_request(
+                        speaker_cache_ready=bool(speaker_cache),
+                        ge_cache_ready=getattr(tts.vits_model, '_ge_cache', None) is not None,
+                    )
+                if ref_rss_lifecycle is not None:
+                    ref_rss_lifecycle.unload_after_request(speaker_cache_ready=bool(speaker_cache))
+            record_path = os.environ.get("SOVITSKIT_RECORD_IMPORTS")
+            if record_path:
+                site = Path(sys.prefix) / "Lib" / "site-packages"
+                roots = set()
+                for module in list(sys.modules.values()):
+                    filename = getattr(module, "__file__", None)
+                    if filename:
+                        try: roots.add(Path(filename).resolve().relative_to(site.resolve()).parts[0])
+                        except (ValueError, IndexError): pass
+                import psutil
+                native = [m.path for m in psutil.Process().memory_maps() if m.path.lower().startswith(str(Path(sys.prefix)).lower()) and m.path.lower().endswith((".dll", ".pyd"))]
+                Path(record_path).write_text(json.dumps(dict(roots=sorted(roots), native=native), indent=2), encoding="utf-8")
+            trt_calls=trt_encoder.calls if trt_encoder else 0
+            trt_fallbacks=trt_encoder.fallback_calls if trt_encoder else 0
+            used='trt-speaker' if trt_calls else acceleration['used']
+            if counts['hits'] and not counts['calls']: used='speaker-cache'
+            if trt_gpt and trt_gpt.step.calls: used='trt-gpt'
+            if trt_gpt:
+                profile.update(trtGptPrefillCalls=trt_gpt.prefill.calls,trtGptStepCalls=trt_gpt.step.calls,trtGptFallbackCalls=trt_gpt.fallback_calls)
+                profile.update(trtGptGraphReplays=trt_gpt.graph_replays,trtGptGraphSetupMs=trt_gpt.graph_setup_ms)
+                acceleration['setupMs']+=trt_gpt.graph_setup_ms
+            if trt_voice:
+                profile.update(trtSovitsCalls=trt_voice.calls,trtSovitsFallbackCalls=trt_voice.fallback_calls)
+                if trt_voice.calls: used='trt-gpt-sovits' if trt_gpt and trt_gpt.step.calls else 'trt-sovits'
+            if ggml_gpt:
+                profile.update(
+                    ggmlGptPrefillCalls=ggml_gpt.prefill_calls,
+                    ggmlGptStepCalls=ggml_gpt.step_calls,
+                    ggmlGptFallbackCalls=ggml_gpt.fallback_calls,
                 )
-        record_path = os.environ.get("SOVITSKIT_RECORD_IMPORTS")
-        if record_path:
-            site = Path(sys.prefix) / "Lib" / "site-packages"
-            roots = set()
-            for module in list(sys.modules.values()):
-                filename = getattr(module, "__file__", None)
-                if filename:
-                    try: roots.add(Path(filename).resolve().relative_to(site.resolve()).parts[0])
-                    except (ValueError, IndexError): pass
-            import psutil
-            native = [m.path for m in psutil.Process().memory_maps() if m.path.lower().startswith(str(Path(sys.prefix)).lower()) and m.path.lower().endswith((".dll", ".pyd"))]
-            Path(record_path).write_text(json.dumps(dict(roots=sorted(roots), native=native), indent=2), encoding="utf-8")
-        trt_calls=trt_encoder.calls if trt_encoder else 0
-        trt_fallbacks=trt_encoder.fallback_calls if trt_encoder else 0
-        used='trt-speaker' if trt_calls else acceleration['used']
-        if counts['hits'] and not counts['calls']: used='speaker-cache'
-        if trt_gpt and trt_gpt.step.calls: used='trt-gpt'
-        if trt_gpt:
-            profile.update(trtGptPrefillCalls=trt_gpt.prefill.calls,trtGptStepCalls=trt_gpt.step.calls,trtGptFallbackCalls=trt_gpt.fallback_calls)
-            profile.update(trtGptGraphReplays=trt_gpt.graph_replays,trtGptGraphSetupMs=trt_gpt.graph_setup_ms)
-            acceleration['setupMs']+=trt_gpt.graph_setup_ms
-        if trt_voice:
-            profile.update(trtSovitsCalls=trt_voice.calls,trtSovitsFallbackCalls=trt_voice.fallback_calls)
-            if trt_voice.calls: used='trt-gpt-sovits' if trt_gpt and trt_gpt.step.calls else 'trt-sovits'
-        fallback=voice_error or gpt_error or trt_error or (trt_encoder.fallback_reason if trt_encoder else acceleration['fallback'])
-        if trt_gpt and trt_gpt.graph_error: fallback=fallback or trt_gpt.graph_error
-        acceleration['calls']+=((trt_gpt.prefill.calls+trt_gpt.step.calls) if trt_gpt else 0)+(trt_voice.calls if trt_voice else 0)
-        emit("done", referenceFeatures=reference_features.stats if reference_features else None, graphState=trt_gpt.binding_state() if trt_gpt and os.environ.get('SOVITSKIT_GRAPH_AUDIT')=='1' else None, id=req['id'],accelerationRequested=config.get("acceleration", "none"), accelerationUsed=used, accelerationSetupMs=acceleration["setupMs"], accelerationCalls=trt_calls or acceleration["calls"], trtSpeakerCalls=trt_calls, trtSpeakerFallbackCalls=trt_fallbacks, fallbackReason=fallback, speakerEmbeddingCalls=counts["calls"], speakerEmbeddingMs=counts["ms"], speakerEmbeddingCacheHits=counts['hits'], profile=profile.copy() if profiling or trt_gpt or trt_voice else None, torchPeakAllocatedBytes=torch.cuda.max_memory_allocated() if cuda else None, torchAllocatedDeltaBytes=torch.cuda.memory_allocated() - before if cuda else None, torchReservedBytes=torch.cuda.memory_reserved() if cuda else None, torchAllocatedBytes=torch.cuda.memory_allocated() if cuda else None)
-    if tts.t2s_accel is not None:
-        tts.t2s_accel.close()
+                if ggml_gpt.step_calls:
+                    used = 'ggml-gpt'
+            if ov_voice:
+                profile.update(
+                    ovSovitsCalls=ov_voice.calls,
+                    ovSovitsFallbackCalls=ov_voice.fallback_calls,
+                )
+                if ov_voice.calls:
+                    used = 'ggml-ov' if (ggml_gpt and ggml_gpt.step_calls) else 'ov-cpu'
+            fallback = (
+                ov_voice_error
+                or ggml_gpt_error
+                or voice_error
+                or gpt_error
+                or trt_error
+                or (trt_encoder.fallback_reason if trt_encoder else acceleration['fallback'])
+            )
+            if trt_gpt and trt_gpt.graph_error: fallback=fallback or trt_gpt.graph_error
+            acceleration['calls'] += (
+                ((trt_gpt.prefill.calls + trt_gpt.step.calls) if trt_gpt else 0)
+                + (trt_voice.calls if trt_voice else 0)
+                + ((ggml_gpt.prefill_calls + ggml_gpt.step_calls) if ggml_gpt else 0)
+                + (ov_voice.calls if ov_voice else 0)
+            )
+            emit(
+                "done",
+                referenceFeatures=reference_features.stats if reference_features else None,
+                graphState=trt_gpt.binding_state() if trt_gpt and os.environ.get('SOVITSKIT_GRAPH_AUDIT')=='1' else None,
+                id=req['id'],
+                accelerationRequested=config.get("acceleration", "none"),
+                accelerationUsed=used,
+                accelerationSetupMs=acceleration["setupMs"],
+                accelerationCalls=trt_calls or acceleration["calls"],
+                trtSpeakerCalls=trt_calls,
+                trtSpeakerFallbackCalls=trt_fallbacks,
+                fallbackReason=fallback,
+                speakerEmbeddingCalls=counts["calls"],
+                speakerEmbeddingMs=counts["ms"],
+                speakerEmbeddingCacheHits=counts['hits'],
+                profile=profile.copy() if (profiling or trt_gpt or trt_voice or ggml_gpt or ov_voice) else None,
+                igpuDevice=igpu_device,
+                ovSovitsDevice=ov_sovits_device,
+                ovSovitsPrecision=ov_sovits_precision,
+                rssMiB=_process_rss_mib(),
+                torchPeakAllocatedBytes=torch.cuda.max_memory_allocated() if cuda else None,
+                torchAllocatedDeltaBytes=torch.cuda.memory_allocated() - before if cuda else None,
+                torchReservedBytes=torch.cuda.memory_reserved() if cuda else None,
+                torchAllocatedBytes=torch.cuda.memory_allocated() if cuda else None,
+            )
+    finally:
+        if ggml_gpt is not None and hasattr(ggml_gpt, "close"):
+            ggml_gpt.close()
+        if ov_voice is not None and hasattr(ov_voice, "close"):
+            ov_voice.close()
+        if tts.t2s_accel is not None:
+            tts.t2s_accel.close()
 
 if __name__ == "__main__":
     try:

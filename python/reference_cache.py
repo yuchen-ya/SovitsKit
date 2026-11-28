@@ -59,9 +59,39 @@ def inference_state_ready(tts):
    if hasattr(module,'inited')and not bool(module.inited.item()):return False
  return True
 
+def _torch_device(device):
+ return 'cpu'if str(device)=='igpu'else device
+
+def probe_reference_cache(directory,config,audio,identity_fn=None):
+ """Pre-load cache validation before loading heavy reference models (HuBERT/ERes2Net)."""
+ directory=Path(directory);manifest=directory/'manifest.json';features=directory/'features.pt'
+ if not directory.is_dir()or not manifest.is_file()or not features.is_file():
+  return dict(valid=False,hasSvEmb=False,reason='Reference cache files missing')
+ try:
+  expected=(identity_fn or identity)(config,audio)
+  data=json.loads(manifest.read_text(encoding='utf8'))
+  recorded=data.get('identity')
+  if not isinstance(recorded,dict)or not data.get('nonCpuRngUnchanged')or not data.get('roundTripExact'):
+   return dict(valid=False,hasSvEmb=False,reason='Reference cache manifest unvalidated')
+  recorded_base={k:v for k,v in recorded.items()if k!='torchCpuRngBeforeSha256'}
+  if recorded_base!=expected:
+   return dict(valid=False,hasSvEmb=False,reason='Reference cache identity mismatch')
+  if features.stat().st_size>LIMIT or sha(features)!=data.get('featuresSha256'):
+   return dict(valid=False,hasSvEmb=False,reason='Reference cache checksum/size mismatch')
+  fields=data.get('fields')
+  if isinstance(fields,list):
+   has_sv='sv_emb'in fields
+  else:
+   payload=torch.load(features,map_location='cpu',weights_only=True)
+   has_sv='sv_emb'in payload
+  return dict(valid=True,hasSvEmb=bool(has_sv),reason=None)
+ except MemoryError:raise
+ except Exception as error:
+  return dict(valid=False,hasSvEmb=False,reason=str(error))
+
 class ReferenceFeatures:
  def __init__(self,tts,directory,device,identity_fn):
-  self.tts=tts;self.directory=Path(directory);self.device=device;self.identity_fn=identity_fn;self.original=tts.set_ref_audio;self.active=False
+  self.tts=tts;self.directory=Path(directory);self.device=device;self.torch_device=_torch_device(device);self.identity_fn=identity_fn;self.original=tts.set_ref_audio;self.active=False
   self.begin_request();tts.set_ref_audio=self.prepare
  def begin_request(self):
   self.stats=dict(status='session-reuse'if self.active else'pending',identityMs=0.,buildMs=0.,loadMs=0.,reason=None)
@@ -93,7 +123,7 @@ class ReferenceFeatures:
    else:
     # GPU allocation/runtime failures are fatal, never hidden by an optional-cache fallback.
     loaded_keys=[k for k in FIELDS if k in payload]+[k for k in OPTIONAL_FIELDS if k in payload]
-    current=map_tensors({k:payload[k]for k in loaded_keys},lambda t:t.to(self.device))
+    current=map_tensors({k:payload[k]for k in loaded_keys},lambda t:t.to(self.torch_device))
     self.tts.prompt_cache.update(current,ref_audio_path=audio)
     torch.set_rng_state(payload['torchCpuRngAfter'])
     self.stats.update(status='hit',loadMs=(time.perf_counter()-started)*1000);self.active=True;return
@@ -113,7 +143,7 @@ class ReferenceFeatures:
    with features.open('xb')as file:torch.save(payload,file)
    if features.stat().st_size>LIMIT:raise ValueError('Reference cache exceeds bounded artifact size')
    if not equal(payload,torch.load(features,map_location='cpu',weights_only=True)):raise ValueError('Reference serialization changed values')
-   data=dict(identity=key,featuresSha256=sha(features),nonCpuRngUnchanged=True,roundTripExact=True,bytes=features.stat().st_size)
+   data=dict(identity=key,featuresSha256=sha(features),nonCpuRngUnchanged=True,roundTripExact=True,bytes=features.stat().st_size,fields=sorted(payload.keys()))
    with manifest.open('x',encoding='utf8')as file:json.dump(data,file,indent=2)
    self.stats.update(status='built')
   except MemoryError:raise

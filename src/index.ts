@@ -9,15 +9,24 @@ import { validateConfig, doctor, pythonEnvironment, type Config } from './config
 import { wavHeader } from './wav.js';
 import { pcmStream, type SynthesisStream } from './pcm-stream.js';
 export type { PcmChunk, SynthesisStream } from './pcm-stream.js';
-export { loadConfig, doctor, init, UPSTREAM_COMMIT, type Config } from './config.js';
-export { createLocalServer } from './server.js';
+export { loadConfig, doctor, init, UPSTREAM_COMMIT, type Config, type AccelerationMode } from './config.js';
+export { createLocalServer, type LocalServerOptions, type BusyPolicy } from './server.js';
+export {
+  SupervisedSession,
+  sanitizeSupervisorReason,
+  type SupervisorOptions,
+  type SupervisorHealthInfo,
+  type SupervisedStatus,
+  type SupervisorEvent,
+  type SessionLike,
+} from './supervisor.js';
 export { fingerprint } from './provenance.js';
 
 export interface Request { text: string; language?: string; seed?: number; topK?: number; topP?: number; temperature?: number; streaming?: boolean }
 export interface Metrics { kind: 'real'; backend: 'python'; device: string; accelerationRequested: string; accelerationUsed: string; accelerationSetupMs: number; accelerationCalls: number; trtSpeakerCalls: number; trtSpeakerFallbackCalls: number; fallbackReason: string | null; loadMs: number; requestToFirstPcmMs: number; totalMs: number; pcmBytes: number; sampleRate: number; audioSeconds: number; rtf: number; chunks: number; speakerEmbeddingCalls: number; speakerEmbeddingMs: number; torchPeakAllocatedBytes: number | null; torchAllocatedDeltaBytes: number | null }
 type Event = { event: string; [key: string]: unknown };
 export interface ReferenceFeaturesMetrics { status:string;identityMs:number;buildMs:number;loadMs:number;reason:string|null }
-export interface Metrics { referenceFeatures?:ReferenceFeaturesMetrics;requestId:number; firstPcmBytes:number; firstPcmAudioSeconds:number; pcmTimeline?:Array<{atMs:number;bytes:number}>; speakerEmbeddingCacheHits?: number; profile?: Record<string,number>|null; graphState?: unknown; torchReservedBytes?: number | null; torchAllocatedBytes?: number | null }
+export interface Metrics { referenceFeatures?:ReferenceFeaturesMetrics;requestId:number; firstPcmBytes:number; firstPcmAudioSeconds:number; pcmTimeline?:Array<{atMs:number;bytes:number}>; speakerEmbeddingCacheHits?: number; profile?: Record<string,number>|null; graphState?: unknown; torchReservedBytes?: number | null; torchAllocatedBytes?: number | null; igpuDevice?: string | null; ggmlModules?: string[]; ovModules?: string[]; ovSovitsDevice?: string | null; ovSovitsPrecision?: string | null; ovBertPrecision?: string | null; ovThreads?: number | null; gptPrefillDevice?: string | null; pipelineOverlap?: boolean; zeroTorch?: boolean; rssMiB?: number | null }
 type Waiter = { resolve: (value: Event) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 const B64_TABLE = new Uint8Array(128).fill(255);
 for (let i = 0; i < 26; i++) { B64_TABLE[65 + i] = i; B64_TABLE[97 + i] = i + 26; }
@@ -67,16 +76,30 @@ export class Session {
   private finishing=false;
   private streamDiscard?: () => void;
   private cancellation?: {promise:Promise<boolean>;resolve:(cancelled:boolean)=>void};
+  private faultListeners = new Set<(error: Error) => void>();
   runtimeInfo: Record<string, unknown> = {};
   /** Lifecycle only; deliberately excludes private runtime errors and paths. */
   get status(): 'ready' | 'failed' | 'closed' { return this.closed ? 'closed' : this.failure || this.childClosed ? 'failed' : 'ready'; }
+  /** Subscribe to unexpected runtime faults (worker crash, exit, or fatal IPC error). */
+  onFault(listener: (error: Error) => void): () => void {
+    this.faultListeners.add(listener);
+    return () => { this.faultListeners.delete(listener); };
+  }
   private constructor(private config: Config, child?: ChildProcessWithoutNullStreams) {
-    const worker = fileURLToPath(new URL('../python/worker.py', import.meta.url));
-    const env: NodeJS.ProcessEnv = pythonEnvironment({ PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1', HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1', HF_HOME: resolve(config.stateDir, 'cache/huggingface'), TORCH_HOME: resolve(config.stateDir, 'cache/torch'), NUMBA_CACHE_DIR: resolve(config.stateDir, 'cache/numba'), MPLCONFIGDIR: resolve(config.stateDir, 'cache/matplotlib'), OMP_NUM_THREADS: String(config.threads), MKL_NUM_THREADS: String(config.threads), ...(config.device === 'cpu' ? { CUDA_VISIBLE_DEVICES: '' } : {}) });
+    const workerScript = config.acceleration === 'ggml-ov-native' ? '../python/worker_igpu_native.py' : '../python/worker.py';
+    const worker = fileURLToPath(new URL(workerScript, import.meta.url));
+    const deviceEnv: NodeJS.ProcessEnv =
+      config.device === 'cpu'
+        ? { CUDA_VISIBLE_DEVICES: '' }
+        : config.device === 'igpu'
+          ? { CUDA_VISIBLE_DEVICES: '', VK_LOADER_LAYERS_DISABLE: '~implicit~' }
+          : {};
+    if (config.ggmlBinDirectory) deviceEnv.SOVITSKIT_GGML_BIN_DIR = config.ggmlBinDirectory;
+    const env: NodeJS.ProcessEnv = pythonEnvironment({ PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1', HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1', HF_HOME: resolve(config.stateDir, 'cache/huggingface'), TORCH_HOME: resolve(config.stateDir, 'cache/torch'), NUMBA_CACHE_DIR: resolve(config.stateDir, 'cache/numba'), MPLCONFIGDIR: resolve(config.stateDir, 'cache/matplotlib'), OMP_NUM_THREADS: String(config.threads), MKL_NUM_THREADS: String(config.threads), ...deviceEnv });
     // Preserve explicit driver policy; isolate default PTX JIT entries from other apps.
     if (config.device === 'cuda' && !env.CUDA_CACHE_PATH) env.CUDA_CACHE_PATH = resolve(config.stateDir, 'cache/cuda-driver');
     if (config.device === 'cuda' && !env.PYTORCH_CUDA_ALLOC_CONF) env.PYTORCH_CUDA_ALLOC_CONF = 'max_split_size_mb:32,garbage_collection_threshold:0.6';
-    this.child = child ?? spawn(config.python, ['-B', '-u', worker], { cwd: config.source, env, windowsHide: true, shell: false });
+    this.child = child ?? spawn(config.python, ['-B', '-u', worker], { cwd: config.source ?? config.stateDir, env, windowsHide: true, shell: false });
     if (env.SOVITSKIT_WORKER_STDERR==='1') this.child.stderr.pipe(process.stderr,{end:false});
     else this.child.stderr.resume();
     this.child.stdin.on('error', e => this.abort(e));
@@ -92,7 +115,17 @@ export class Session {
       } catch (e) { this.abort(e instanceof Error ? e : new Error(String(e))); }
     });
   }
-  private fail(e: Error, discard=true) { if(discard) this.queue.length=0; if (!this.failure) this.failure = e; if (this.waiter) { clearTimeout(this.waiter.timer); this.waiter.reject(e); this.waiter = undefined; } }
+  private fail(e: Error, discard=true) {
+    if(discard) this.queue.length=0;
+    const isFirstFailure = !this.failure;
+    if (isFirstFailure) this.failure = e;
+    if (this.waiter) { clearTimeout(this.waiter.timer); this.waiter.reject(e); this.waiter = undefined; }
+    if (isFirstFailure && !this.closed && this.faultListeners.size > 0) {
+      for (const listener of [...this.faultListeners]) {
+        try { listener(e); } catch { /* ignore listener errors */ }
+      }
+    }
+  }
   private abort(e: Error) { this.fail(e); this.streamDiscard?.(); this.child.kill(); }
   private next(): Promise<Event> {
     const e = this.queue.shift(); if (e) { if(this.queue.length<2) this.child.stdout.resume(); return Promise.resolve(e); }
@@ -173,7 +206,19 @@ export class Session {
             const total=performance.now()-t0;
             if(!bytes||!rate||first===undefined) throw new Error('Runtime completed without PCM');
             const seconds=bytes/(rate*2);
-            return { referenceFeatures:(e.referenceFeatures??undefined) as ReferenceFeaturesMetrics|undefined,firstPcmBytes:firstBytes,firstPcmAudioSeconds:firstBytes/(rate*2),pcmTimeline:timeline.length?timeline:undefined,requestId:this.activeRequestId!,graphState:e.graphState,kind: 'real', backend: 'python', device: this.config.device, speakerEmbeddingCacheHits:Number(e.speakerEmbeddingCacheHits??0),profile:e.profile as Record<string,number>|null,accelerationRequested: String(e.accelerationRequested ?? 'none'), accelerationUsed: String(e.accelerationUsed ?? 'none'), accelerationSetupMs: Number(e.accelerationSetupMs ?? 0), accelerationCalls: Number(e.accelerationCalls ?? 0), trtSpeakerCalls:Number(e.trtSpeakerCalls??0), trtSpeakerFallbackCalls:Number(e.trtSpeakerFallbackCalls??0), fallbackReason: e.fallbackReason as string | null, loadMs: this.loadMs, requestToFirstPcmMs: first!, totalMs: total, pcmBytes: bytes, sampleRate: rate, audioSeconds: seconds, rtf: total / 1000 / seconds, chunks, speakerEmbeddingCalls: Number(e.speakerEmbeddingCalls), speakerEmbeddingMs: Number(e.speakerEmbeddingMs), torchPeakAllocatedBytes: e.torchPeakAllocatedBytes as number | null, torchAllocatedDeltaBytes: e.torchAllocatedDeltaBytes as number | null, torchReservedBytes: (e.torchReservedBytes ?? null) as number | null, torchAllocatedBytes: (e.torchAllocatedBytes ?? null) as number | null };
+            if(typeof e.rssMiB==='number' && Number.isFinite(e.rssMiB)) this.runtimeInfo={...this.runtimeInfo,rssMiB:e.rssMiB};
+            const igpuDevice = (e.igpuDevice ?? this.runtimeInfo.igpuDevice) as string | null | undefined;
+            const ggmlModules = Array.isArray(e.ggmlModules) ? e.ggmlModules as string[] : Array.isArray(this.runtimeInfo.ggmlModules) ? this.runtimeInfo.ggmlModules as string[] : undefined;
+            const ovModules = Array.isArray(e.ovModules) ? e.ovModules as string[] : Array.isArray(this.runtimeInfo.ovModules) ? this.runtimeInfo.ovModules as string[] : undefined;
+            const ovSovitsDevice = (e.ovSovitsDevice ?? this.runtimeInfo.ovSovitsDevice) as string | null | undefined;
+            const ovSovitsPrecision = (e.ovSovitsPrecision ?? this.runtimeInfo.ovSovitsPrecision) as string | null | undefined;
+            const ovBertPrecision = (e.ovBertPrecision ?? this.runtimeInfo.ovBertPrecision) as string | null | undefined;
+            const ovThreads = typeof e.ovThreads === 'number' && Number.isInteger(e.ovThreads) ? e.ovThreads : (typeof this.runtimeInfo.ovThreads === 'number' && Number.isInteger(this.runtimeInfo.ovThreads) ? this.runtimeInfo.ovThreads : undefined);
+            const gptPrefillDevice = (e.gptPrefillDevice ?? this.runtimeInfo.gptPrefillDevice) as string | null | undefined;
+            const pipelineOverlap = typeof e.pipelineOverlap === 'boolean' ? e.pipelineOverlap : (typeof this.runtimeInfo.pipelineOverlap === 'boolean' ? this.runtimeInfo.pipelineOverlap : undefined);
+            const zeroTorch = typeof e.zeroTorch === 'boolean' ? e.zeroTorch : (typeof this.runtimeInfo.zeroTorch === 'boolean' ? this.runtimeInfo.zeroTorch : undefined);
+            const rssMiB = typeof e.rssMiB === 'number' && Number.isFinite(e.rssMiB) ? e.rssMiB : (typeof this.runtimeInfo.rssMiB === 'number' && Number.isFinite(this.runtimeInfo.rssMiB) ? this.runtimeInfo.rssMiB : undefined);
+            return { referenceFeatures:(e.referenceFeatures??undefined) as ReferenceFeaturesMetrics|undefined,firstPcmBytes:firstBytes,firstPcmAudioSeconds:firstBytes/(rate*2),pcmTimeline:timeline.length?timeline:undefined,requestId:this.activeRequestId!,graphState:e.graphState,kind: 'real', backend: 'python', device: this.config.device, speakerEmbeddingCacheHits:Number(e.speakerEmbeddingCacheHits??0),profile:e.profile as Record<string,number>|null,accelerationRequested: String(e.accelerationRequested ?? 'none'), accelerationUsed: String(e.accelerationUsed ?? 'none'), accelerationSetupMs: Number(e.accelerationSetupMs ?? 0), accelerationCalls: Number(e.accelerationCalls ?? 0), trtSpeakerCalls:Number(e.trtSpeakerCalls??0), trtSpeakerFallbackCalls:Number(e.trtSpeakerFallbackCalls??0), fallbackReason: e.fallbackReason as string | null, loadMs: this.loadMs, requestToFirstPcmMs: first!, totalMs: total, pcmBytes: bytes, sampleRate: rate, audioSeconds: seconds, rtf: total / 1000 / seconds, chunks, speakerEmbeddingCalls: Number(e.speakerEmbeddingCalls), speakerEmbeddingMs: Number(e.speakerEmbeddingMs), torchPeakAllocatedBytes: e.torchPeakAllocatedBytes as number | null, torchAllocatedDeltaBytes: e.torchAllocatedDeltaBytes as number | null, torchReservedBytes: (e.torchReservedBytes ?? null) as number | null, torchAllocatedBytes: (e.torchAllocatedBytes ?? null) as number | null, ...(igpuDevice !== undefined ? { igpuDevice } : {}), ...(ggmlModules !== undefined ? { ggmlModules } : {}), ...(ovModules !== undefined ? { ovModules } : {}), ...(ovSovitsDevice !== undefined ? { ovSovitsDevice } : {}), ...(ovSovitsPrecision !== undefined ? { ovSovitsPrecision } : {}), ...(ovBertPrecision !== undefined ? { ovBertPrecision } : {}), ...(ovThreads !== undefined ? { ovThreads } : {}), ...(gptPrefillDevice !== undefined ? { gptPrefillDevice } : {}), ...(pipelineOverlap !== undefined ? { pipelineOverlap } : {}), ...(zeroTorch !== undefined ? { zeroTorch } : {}), ...(rssMiB !== undefined ? { rssMiB } : {}) };
           } else throw new Error('Unexpected event during synthesis');
         }
       } catch(e) {
@@ -224,6 +269,7 @@ export class Session {
   async close() {
     if(this.closing) return this.closing;
     this.closed=true;
+    this.faultListeners.clear();
     this.streamDiscard?.();
     this.fail(new Error('Session closed'));
     this.child.stdin.end();

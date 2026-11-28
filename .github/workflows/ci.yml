@@ -39,9 +39,14 @@ jobs:
       - name: Run zero-dependency Python unit tests
         shell: pwsh
         run: |
-          python -B -m unittest discover -s test -p "upstream_patch_test.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s test -p "native_paths_test.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s test -p "startup_profile_test.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($testFile in @(
+            "upstream_patch_test.py",
+            "native_paths_test.py",
+            "startup_profile_test.py",
+            "ggml_gpt_test.py",
+            "igpu_native_test.py",
+            "ov_sovits_test.py"
+          )) {
+            python -B -m unittest discover -s test -p $testFile -v
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

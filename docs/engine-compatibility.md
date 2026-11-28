@@ -34,3 +34,14 @@ Legacy manifests that lack `engineContract` (schema v2) do not silently inherit 
 
 - **Compatibility / missing dependency errors**: Fall back transparently to ordinary PyTorch CUDA with `fallbackReason` populated (restoring deferred weights to GPU automatically).
 - **Runtime / OOM errors during TRT deserialization or context creation**: Guarded by `@guarded_initialization`, which releases partial owned references and raises a fatal error so the worker exits cleanly and releases its full CUDA context. The client must close that `Session` and start a new one once VRAM is available (optionally with `acceleration: "none"` or Tier B `bertDevice: "cpu"`). No half-initialized TRT state or silent CPU switch is ever permitted.
+
+## 5. iGPU Native (`ggml-vulkan` + OpenVINO) Artifacts & Device Isolation
+
+SovitsKit 0.3.0 adds an integrated-GPU runtime (`device: "igpu"`, `acceleration: "ggml-ov-native"` / `"ggml-ov"` / `"ov-cpu"`) with strict manifest verification and discrete-GPU isolation:
+
+| Command | Output Artifacts | Verification & Isolation Policy |
+| --- | --- | --- |
+| `prepare-ggml-gpt` | `manifest.json`, `weights.ggsv`, `gpt_aux.npz` (optional `prefill.onnx`) | Validates `graphVersion`, `validated: true`, and SHA-256 of `weights.ggsv` / `gpt_aux.npz` / checkpoint. `sovitskit_ggml_gpt.dll` strictly selects `GGML_BACKEND_DEVICE_TYPE_IGPU` and refuses discrete GPUs; worker launch forces `CUDA_VISIBLE_DEVICES=""` and disables implicit Vulkan layers. |
+| `prepare-ov-sovits` | `manifest.json`, `encoder.onnx`, `flow_decoder.onnx`, `sovits_aux.npz` | Validates SHA-256 of all ONNX/NPZ files and refuses discrete GPU selection when `device: "igpu"`. Compiled OpenVINO blobs cache under `ovCacheDirectory` (`stateDir/cache/openvino`). |
+| `prepare-ov-frontend` | `manifest.json`, `bert_22l.{xml,bin}`, `vocab.txt`, `g2pw.{xml,bin}`, plus `reference_native.npz` | Validates all frontend file digests and `reference_native.npz` manifest before starting `worker_igpu_native.py` (Zero-PyTorch runtime). |
+| `prepare-igpu-native` | All of the above in one directory tree | One-shot export of the complete Zero-PyTorch native iGPU artifact set from a PyTorch build environment. |
