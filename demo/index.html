@@ -751,6 +751,9 @@
     </header>
 
     <!-- Top-Level Environment Switcher: GPU vs Pure CPU -->
+    <div class="notice-banner" style="display:block;margin-bottom:14px;background:rgba(56,189,248,0.08);border-color:rgba(56,189,248,0.28);color:#cbd5e1;">
+      <strong style="color:#7dd3fc;">第一部分 · 历史实测快照回放</strong>：下方图表与表格基于单机 RTX 5080 / Ryzen 7 9700X 归档实测（原始脱敏样本与 PCM SHA-256 见 <code>docs/benchmark-evidence-0.2.0.json</code>）；源码仓库不含试听 WAV，npm 包不含本面板。如需调用本机模型，请下拉至页面底部的 <strong>「第二部分 · 本机实时合成实验台（Live Lab）」</strong>。
+    </div>
     <section class="env-bar">
       <div class="env-tabs" id="env-tabs">
         <button class="env-tab active" data-env="gpu">⚡ GPU 加速对比 (CUDA / TensorRT)</button>
@@ -766,7 +769,7 @@
       <!-- Switcher -->
       <section class="switcher-row">
         <div class="switcher-label">
-          固定左侧基准：<strong>官方 GPT-SoVITS 源码 (PyTorch CUDA)</strong> &nbsp;→&nbsp; 选择右侧 SovitsKit 档位：
+          固定左侧基准：<strong>历史官方 GPT-SoVITS 基线 (PyTorch CUDA, n=100)</strong> &nbsp;→&nbsp; 选择右侧 SovitsKit 档位：
         </div>
         <div class="profile-tabs" id="profile-tabs"></div>
       </section>
@@ -779,8 +782,8 @@
         <div class="panel">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">显存占用精准构成对比（整卡常驻增量 MiB）</h2>
-              <p class="panel-sub">逐模块实测解剖，直观呈现无损瘦身释放的每一百兆显存</p>
+              <h2 class="panel-title">显存占用构成对比（总量实测 · 分项估算，MiB）</h2>
+              <p class="panel-sub">顶部总量为单机 RTX 5080 整卡 nvidia-smi 暖态增量（未与其他 GPU 应用并发实测）；色块分项为消融与 Torch/NVML 差值估算</p>
             </div>
           </div>
           <div id="vram-breakdown-bars"></div>
@@ -810,7 +813,7 @@
           <div class="panel-header">
             <div>
               <h2 class="panel-title">显存 × 首包帕累托前沿（越靠左下越优）</h2>
-              <p class="panel-sub">SovitsKit 在零声学量化前提下，将官方基线向“低显存 + 低延迟”双维度推进</p>
+              <p class="panel-sub">零声学量化（FP16 TRT）下，将单机暖态显存增量与首包延迟同时向左下推进</p>
             </div>
           </div>
           <svg id="pareto-svg" class="svg-box" viewBox="0 0 560 290"></svg>
@@ -819,15 +822,15 @@
         <div class="panel">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">GPU 流式合成实时体感竞赛（毫秒等比回放）</h2>
-              <p class="panel-sub">对比 4.96s 句子从发请求 → 听到第一个字 → 整句生成完毕的直观差距</p>
+              <h2 class="panel-title">基于历史统计的耗时示意回放（首包返回 → 整句完成）</h2>
+              <p class="panel-sub">仅按历史 P50 首包返回时刻（SDK 收到首块 PCM，非扬声器发声时刻）与整句完成耗时等比绘制</p>
             </div>
           </div>
           <div class="race-box">
             <div class="race-controls">
               <div style="display:flex;gap:8px;align-items:center;">
-                <button class="btn btn-primary" id="btn-race">▶ 播放 1× 实时对比</button>
-                <button class="btn" id="btn-race-slow">0.25× 慢放观察首包</button>
+                <button class="btn btn-primary" id="btn-race">▶ 1× 耗时回放</button>
+                <button class="btn" id="btn-race-slow">0.25× 慢放首包节点</button>
               </div>
               <span style="font-family:var(--mono);font-size:13px;color:#cbd5e1;" id="race-clock">t = 0 ms</span>
             </div>
@@ -837,12 +840,12 @@
         </div>
       </section>
 
-      <!-- 20-run Jitter Distribution -->
+      <!-- Jitter Distribution -->
       <section class="panel" style="margin-bottom:20px;">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">连续 20 次正式请求首包抖动分布（ms）</h2>
-            <p class="panel-sub">实测连续请求的真实首包落点，验证默认档位 20/20 稳定低于 90ms 红线</p>
+            <h2 class="panel-title">连续暖态请求首包抖动分布（ms · 前 20 次实测样本）</h2>
+            <p class="panel-sub">官方 CUDA 汇总基于全部 n=100 暖样本（P50 166.3 / P95 192.4 / max 246.3 ms），折线展示前 20 次；档位 A/B 为完整 n=20 样本，均可按线性插值复算</p>
           </div>
         </div>
         <svg id="jitter-svg" class="svg-box" viewBox="0 0 920 220"></svg>
@@ -852,8 +855,8 @@
       <section class="panel" style="margin-bottom:20px;">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">GPU 无损音频 A/B 实测对照（同句同种子 seed=9001）</h2>
-            <p class="panel-sub">档位 A 与档位 B 32/32 逐位完全一致（SHA256 相同），相对官方基线 Log-Mel 余弦 0.9991</p>
+            <h2 class="panel-title">GPU 音频一致性对照（零声学量化 · 同句同种子 seed=9001）</h2>
+            <p class="panel-sub">已测 32 次单句与 3 次多句样本下，档位 A 与档位 B 输出 PCM SHA-256 一致（dd7b568c）；相对官方 CUDA Log-Mel 余弦 0.9991（存在 FP16 算子融合微小差异，非与官方逐位一致）</p>
           </div>
         </div>
         <div class="notice-banner" id="audio-offline-note-gpu">
@@ -914,15 +917,15 @@
       <section class="panel" style="margin-bottom:20px;">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">纯 CPU 流式合成实时体感竞赛（5.40s 音频 · 0 VRAM）</h2>
-            <p class="panel-sub">SovitsKit 在纯 CPU 下即可达到 1.69× 实时倍率（RTF 0.590），流式边生成边播放无卡顿</p>
+            <h2 class="panel-title">纯 CPU 历史耗时示意回放（首包返回 → 整句完成 · 0 VRAM）</h2>
+            <p class="panel-sub">按历史实测首包返回时刻与整句耗时等比绘制（SovitsKit 纯 CPU 达 1.69× 实时倍率，RTF 0.590）</p>
           </div>
         </div>
         <div class="race-box">
           <div class="race-controls">
             <div style="display:flex;gap:8px;align-items:center;">
-              <button class="btn btn-primary" id="btn-cpu-race">▶ 播放 1× 实时对比</button>
-              <button class="btn" id="btn-cpu-race-fast">2× 快进对比</button>
+              <button class="btn btn-primary" id="btn-cpu-race">▶ 1× 耗时回放</button>
+              <button class="btn" id="btn-cpu-race-fast">2× 快进回放</button>
             </div>
             <span style="font-family:var(--mono);font-size:13px;color:#cbd5e1;" id="cpu-race-clock">t = 0 ms</span>
           </div>
@@ -935,8 +938,8 @@
       <section class="panel" style="margin-bottom:20px;">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">纯 CPU 音频 A/B 实测对照（同句同种子 seed=9001）</h2>
-            <p class="panel-sub">相同 5.40s 音频长度（172,800 采样点），BF16 波形相关 0.9971，切回 FP32 可达 1.000000 逐位一致</p>
+            <h2 class="panel-title">纯 CPU 音频一致性对照（同句同种子 seed=9001）</h2>
+            <p class="panel-sub">相同 5.40s 音频长度（172,800 采样点）；BF16 波形相关系数 0.9971（SHA-256 faaf552c），FP32 波形相关系数 1.0000（相关性指标，不单独等同于逐位哈希相同）</p>
           </div>
         </div>
         <div class="notice-banner" id="audio-offline-note-cpu">
@@ -982,22 +985,22 @@
     <section class="panel live-panel">
       <div class="panel-header">
         <div>
-          <h2 class="panel-title">⚡ 实机交互实验台（Live Lab · 支持 GPU 与纯 CPU 真实流式合成）</h2>
-          <p class="panel-sub">按需加载指定档位，输入任意中文实时流式播放 S16LE PCM，即时观测显存增量、首包耗时与瞬时取消</p>
+          <h2 class="panel-title">⚡ 第二部分 · 本机实时合成实验台（Live Lab · 需配置本机运行时与模型）</h2>
+          <p class="panel-sub">独立于上方历史快照；加载本机配置的引擎后，实时流式播放 S16LE PCM 并观测本机显存增量、首包耗时与取消响应</p>
         </div>
         <div style="font-family:var(--mono);font-size:12px;color:var(--text-muted);" id="live-badge">未加载引擎（当前 0 显存占用）</div>
       </div>
 
       <div class="notice-banner" id="live-offline-note">
-        请先在项目根目录运行 <code>node demo/server.mjs</code>，然后打开 <code>http://127.0.0.1:9890</code> 启用实机流式合成与实时硬件监控。
+        请先在项目根目录完成 <code>npm run build</code>、配置好本地运行时/模型，再运行 <code>node demo/server.mjs</code> 并打开 <code>http://127.0.0.1:9890</code> 启用实机合成（npm 包不含本面板）。
       </div>
 
       <div class="live-controls">
         <select id="live-mode-select">
-          <option value="tier_a">GPU 档位 A · 默认极速无损 (G2PW CPU + BERT GPU FP16 + 单 GPT TRT)</option>
-          <option value="tier_b">GPU 档位 B · 极致省显存无损 (G2PW CPU + BERT CPU BF16 + 单 GPT TRT)</option>
+          <option value="tier_a">GPU 档位 A · 默认 FP16 TRT (G2PW CPU + BERT GPU FP16 + 单 GPT TRT)</option>
+          <option value="tier_b">GPU 档位 B · 低显存档位 (G2PW CPU + BERT CPU BF16 + 单 GPT TRT)</option>
           <option value="sovitskit_cpu">纯 CPU 模式 · 无独显开箱即用 (0 VRAM · 静态 KV + 缓存)</option>
-          <option value="official_cuda">对照组 · 无 TRT 普通 PyTorch CUDA (加速关闭)</option>
+          <option value="plain_cuda">普通 CUDA（关闭 TRT · 本地当前运行时，非未修改官方上游）</option>
         </select>
         <button class="btn btn-primary" id="btn-live-start">启动/切换引擎</button>
         <button class="btn btn-danger" id="btn-live-stop" disabled>关闭并释放资源</button>
@@ -1025,98 +1028,546 @@
   <script>
     // 内置离线完整实测快照（直接打开 index.html 亦可完整展示；通过 server.mjs 启动时自动同步加载 /data.json）
     const EMBEDDED_DATA = {
-      meta: {
-        packageName: "sovitskit",
-        version: "0.2.0",
-        hardwareGpu: "NVIDIA GeForce RTX 5080 (16 GB) · AMD Ryzen 7 9700X (4 threads)",
-        hardwareCpu: "AMD Ryzen 7 9700X · Pure CPU (4 threads · 0 VRAM)",
-        model: "GPT-SoVITS V2ProPlus（同模型权重 · 同参考音频 · 零声学量化）",
-        upstreamCommit: "e91506f1fba265e1841617c3042a1573206a7351",
-        targetText: "早上好，今天也要打起精神，一起把接下来的事情做好吧。",
-        params: "zh · streaming=true · seed=9001 · topK=5 · topP=0.8 · temperature=0.7"
+      "meta": {
+        "packageName": "sovitskit",
+        "version": "0.2.0",
+        "hardwareGpu": "NVIDIA GeForce RTX 5080 (16 GB) · AMD Ryzen 7 9700X (4 threads)",
+        "hardwareCpu": "AMD Ryzen 7 9700X · Pure CPU (4 threads · 0 VRAM)",
+        "model": "GPT-SoVITS V2ProPlus（同模型权重 · 同参考音频 · 零声学量化）",
+        "upstreamCommit": "e91506f1fba265e1841617c3042a1573206a7351",
+        "targetText": "早上好，今天也要打起精神，一起把接下来的事情做好吧。",
+        "multiSentenceText": "早上好，今天也要打起精神。接下来我们把模型显存压缩到位。最后再确认一下音频完全无损吧！",
+        "params": "zh · streaming=true · seed=9001 · topK=5 · topP=0.8 · temperature=0.7",
+        "recordedDate": "2026-11-28",
+        "evidencePath": "docs/benchmark-evidence-0.2.0.json"
       },
-      profiles: [
+      "profiles": [
         {
-          id: "official_cuda", name: "官方 GPT-SoVITS 源码 (CUDA)", shortName: "官方原版 (CUDA)", badge: "官方基线", color: "#94a3b8",
-          summary: "上游 e91506f 原版 PyTorch CUDA FP16 + ORT CUDA G2PW，无 TensorRT 与显存生命周期瘦身。",
-          startupMs: 13746, firstReqMs: 39413, graphSetupMs: 0,
-          firstPcmP50: 166.3, firstPcmP95: 192.41, firstPcmMin: 157.73, firstPcmMax: 205.0,
-          totalP50: 671.3, totalP95: 738.66, audioSeconds: 4.88, rtfP50: 0.1376, realtimeFactor: 7.27, cancelAckMs: 5.9,
-          vramLoadedDeltaMiB: 2850, vramWarmDeltaMiB: 3315, vramPeakDeltaMiB: 3315,
-          torchAllocatedMiB: 1390, torchReservedMiB: 1740,
-          phaseBreakdown: { gptArMs: 500.4, sovitsMs: 66.5, frontendOtherMs: 104.4 },
-          vramBreakdown: [
-            { label: "G2PW (ORT CUDA FP32)", mib: 1178, color: "#f97316" },
-            { label: "BERT (24层+LMHead)", mib: 621, color: "#a855f7" },
-            { label: "GPT+SoVITS+HuBERT+SV", mib: 595, color: "#3b82f6" },
-            { label: "PyTorch 分配器碎片", mib: 350, color: "#eab308" },
-            { label: "CUDA / cuDNN 运行时底噪", mib: 571, color: "#64748b" }
+          "id": "official_cuda",
+          "name": "官方 GPT-SoVITS 源码 (CUDA)",
+          "shortName": "官方原版 (CUDA)",
+          "badge": "历史官方基线 (n=100)",
+          "badgeType": "baseline",
+          "color": "#94a3b8",
+          "summary": "上游 e91506f 未修改 PyTorch CUDA FP16 + ORT CUDA G2PW（n=100 次暖样本；取消确认 5.68 ms 来自 py311-cuda-interface 专项测试）。",
+          "configTags": [
+            "PyTorch FP16",
+            "G2PW CUDA FP32",
+            "BERT 24L CUDA",
+            "无 TRT / 无 Graph",
+            "n=100 暖样本"
           ],
-          audio: { key: "official_cuda", rms: 0.13581, peak: 0.876, clipped: 0, logMelCosVsBase: 1.0, shaMatch: "官方基准波形" },
-          samplesFirstPcm: [162.1, 165.4, 166.3, 171.1, 164.8, 168.9, 169.5, 163.2, 174.6, 167.0, 165.8, 166.9, 172.3, 164.1, 168.0, 170.4, 189.2, 192.4, 166.1, 165.0]
+          "sampleCount": 100,
+          "startupMs": 7854.58,
+          "firstReqMs": 11909.71,
+          "graphSetupMs": 0,
+          "firstPcmP50": 166.31,
+          "firstPcmP95": 192.41,
+          "firstPcmMin": 142.87,
+          "firstPcmMax": 246.3,
+          "totalP50": 671.3,
+          "totalP95": 738.66,
+          "audioSeconds": 4.88,
+          "rtfP50": 0.1376,
+          "realtimeFactor": 7.27,
+          "cancelAckMs": 5.68,
+          "cancelAckNote": "py311-cuda-interface 专项取消测试",
+          "vramLoadedDeltaMiB": null,
+          "vramWarmDeltaMiB": 3152,
+          "vramPostFormalDeltaMiB": 3152,
+          "vramPeakDeltaMiB": 3315,
+          "torchAllocatedMiB": null,
+          "torchReservedMiB": null,
+          "torchPeakWarmMiB": 1410.3,
+          "phaseBreakdown": {
+            "gptArMs": 500.4,
+            "sovitsMs": 66.5,
+            "frontendOtherMs": 104.4
+          },
+          "vramBreakdownIsEstimate": true,
+          "vramBreakdown": [
+            {
+              "label": "G2PW (ORT CUDA 估算)",
+              "mib": 1178,
+              "color": "#f97316"
+            },
+            {
+              "label": "BERT (24层+LMHead 估算)",
+              "mib": 621,
+              "color": "#a855f7"
+            },
+            {
+              "label": "GPT+SoVITS+HuBERT+SV (估算)",
+              "mib": 595,
+              "color": "#3b82f6"
+            },
+            {
+              "label": "PyTorch 分配器余量 (估算)",
+              "mib": 250,
+              "color": "#eab308"
+            },
+            {
+              "label": "CUDA / cuDNN 底噪 (估算)",
+              "mib": 508,
+              "color": "#64748b"
+            }
+          ],
+          "audio": {
+            "key": "official_cuda",
+            "rms": 0.13581,
+            "peak": 0.876,
+            "clipped": 0,
+            "logMelCosVsBase": 1.0,
+            "avgSpecCosVsBase": 1.0,
+            "pcmSha256": "9c04f515659bc967178f9741dcb14fee37f575abf6c58102e72b9abed3f27f79",
+            "shaMatch": "官方基线波形 (9c04f515)"
+          },
+          "samplesFirstPcm": [
+            171.05,
+            162.57,
+            159.55,
+            168.33,
+            174.07,
+            167.82,
+            175.71,
+            167.69,
+            160.81,
+            183.48,
+            162.3,
+            164.64,
+            182.02,
+            194.27,
+            168.49,
+            163.15,
+            165.35,
+            151.35,
+            246.3,
+            157.95,
+            191.7,
+            153.71,
+            158.8,
+            158.7,
+            164.74,
+            178.92,
+            161.45,
+            161.53,
+            159.45,
+            155.96,
+            157.18,
+            180.55,
+            163.21,
+            147.16,
+            160.69,
+            175.61,
+            155.1,
+            161.92,
+            151.19,
+            156.99,
+            149.28,
+            151.27,
+            153.3,
+            161.93,
+            155.95,
+            149.48,
+            142.87,
+            156.94,
+            167.46,
+            156.18,
+            151.24,
+            163.67,
+            144.16,
+            158.52,
+            155.88,
+            149.57,
+            174.93,
+            148.15,
+            151.59,
+            143.84,
+            145.1,
+            149.09,
+            148.14,
+            157.27,
+            174.76,
+            170.54,
+            213.04,
+            194.79,
+            193.66,
+            172.29,
+            180.14,
+            188.1,
+            176.91,
+            179.03,
+            169.39,
+            170.78,
+            182.27,
+            164.57,
+            166.29,
+            174.78,
+            165.83,
+            169.38,
+            169.39,
+            173.31,
+            166.76,
+            177.33,
+            175.25,
+            179.4,
+            167.87,
+            192.34,
+            182.14,
+            166.32,
+            166.92,
+            174.11,
+            167.29,
+            167.33,
+            170.03,
+            188.11,
+            168.44,
+            170.09
+          ]
         },
         {
-          id: "sovitskit_tier_a", name: "SovitsKit 默认 · 档位 A（极速无损）", shortName: "档位 A · 默认推荐", badge: "默认推荐", color: "#10b981",
-          summary: "单 GPT FP16 双 Profile TRT + 融合 SoVITS(160帧) + G2PW CPU FP32 + BERT 22层 GPU FP16 + 延迟上卡消碎片。",
-          startupMs: 7794, firstReqMs: 17551, graphSetupMs: 29.0,
-          firstPcmP50: 68.1, firstPcmP95: 74.82, firstPcmMin: 63.0, firstPcmMax: 78.77,
-          totalP50: 207.92, totalP95: 223.07, audioSeconds: 4.96, rtfP50: 0.0419, realtimeFactor: 23.86, cancelAckMs: 1.1,
-          vramLoadedDeltaMiB: 1303, vramWarmDeltaMiB: 1414, vramPeakDeltaMiB: 2009,
-          torchAllocatedMiB: 685.8, torchReservedMiB: 744.0,
-          phaseBreakdown: { gptArMs: 146.9, sovitsMs: 21.6, frontendOtherMs: 39.4 },
-          vramBreakdown: [
-            { label: "G2PW (已迁至 CPU)", mib: 0, color: "#f97316" },
-            { label: "BERT (剪枝 22层 FP16)", mib: 571, color: "#a855f7" },
-            { label: "单 GPT+SoVITS TRT+KV+Scratch", mib: 405, color: "#3b82f6" },
-            { label: "PyTorch 分配器碎片", mib: 58, color: "#eab308" },
-            { label: "CUDA / TRT 运行时底噪", mib: 380, color: "#64748b" }
+          "id": "sovitskit_tier_a",
+          "name": "SovitsKit 默认 · 档位 A（FP16 TRT）",
+          "shortName": "档位 A · 默认推荐",
+          "badge": "默认推荐",
+          "badgeType": "recommended",
+          "color": "#10b981",
+          "summary": "单 GPT FP16 双 Profile TRT + 融合 SoVITS(160帧) + G2PW CPU FP32 + BERT 22层 GPU FP16 + 延迟上卡（零声学量化，n=20 暖样本）。",
+          "configTags": [
+            "单 GPT FP16 TRT",
+            "融合 SoVITS TRT",
+            "G2PW CPU FP32",
+            "BERT 22L GPU FP16",
+            "零声学量化"
           ],
-          audio: { key: "tier_a", rms: 0.13577, peak: 0.8564, clipped: 0, logMelCosVsBase: 0.99908, shaMatch: "32/32 逐位一致 (dd7b568c)", shortMatch: "32/32 逐位一致" },
-          samplesFirstPcm: [71.23, 70.78, 72.05, 66.54, 73.72, 78.77, 73.25, 71.28, 66.31, 68.46, 67.31, 64.74, 74.61, 67.74, 67.15, 70.25, 63.00, 66.05, 65.17, 64.74]
+          "sampleCount": 20,
+          "startupMs": 7794.01,
+          "firstReqMs": 17551.0,
+          "graphSetupMs": 29.0,
+          "firstPcmP50": 68.1,
+          "firstPcmP95": 74.82,
+          "firstPcmMin": 63.0,
+          "firstPcmMax": 78.77,
+          "totalP50": 207.93,
+          "totalP95": 223.07,
+          "audioSeconds": 4.96,
+          "rtfP50": 0.0419,
+          "realtimeFactor": 23.85,
+          "cancelAckMs": 1.1,
+          "vramLoadedDeltaMiB": 1303,
+          "vramWarmDeltaMiB": 1414,
+          "vramPostFormalDeltaMiB": 1485,
+          "vramPeakDeltaMiB": 2009,
+          "torchAllocatedMiB": 685.8,
+          "torchReservedMiB": 744.0,
+          "torchPeakWarmMiB": 694.8,
+          "phaseBreakdown": {
+            "gptArMs": 146.9,
+            "sovitsMs": 21.6,
+            "frontendOtherMs": 39.4
+          },
+          "vramBreakdownIsEstimate": true,
+          "vramBreakdown": [
+            {
+              "label": "G2PW (已迁至 CPU)",
+              "mib": 0,
+              "color": "#f97316"
+            },
+            {
+              "label": "BERT (22层 FP16 估算)",
+              "mib": 571,
+              "color": "#a855f7"
+            },
+            {
+              "label": "单 GPT+SoVITS TRT+KV+Scratch (估算)",
+              "mib": 405,
+              "color": "#3b82f6"
+            },
+            {
+              "label": "PyTorch 分配器余量 (实测差值)",
+              "mib": 58,
+              "color": "#eab308"
+            },
+            {
+              "label": "CUDA / TRT 底噪 (估算)",
+              "mib": 380,
+              "color": "#64748b"
+            }
+          ],
+          "audio": {
+            "key": "tier_a",
+            "rms": 0.13577,
+            "peak": 0.8564,
+            "clipped": 0,
+            "logMelCosVsBase": 0.99908,
+            "avgSpecCosVsBase": 0.99351,
+            "pcmSha256": "dd7b568cd225b78462dabcfb1dc863adca3616d6d4a8f40b4f74ac5d4f9cc1b5",
+            "shaMatch": "已测 32 次自一致 (dd7b568c) · 非与官方逐位一致",
+            "shortMatch": "已测 32/32 自一致"
+          },
+          "multiSentence": {
+            "audioSeconds": 8.62,
+            "firstPcmMs": 79.5,
+            "totalMs": 344.0,
+            "rtf": 0.0399,
+            "pcmSha256": "d2b14d486d7250bcd070fd49e79f53ebba997fdf1af00f06eb5574eab0cd9be1"
+          },
+          "samplesFirstPcm": [
+            71.23,
+            70.78,
+            72.05,
+            66.54,
+            73.72,
+            78.77,
+            73.25,
+            71.28,
+            66.31,
+            68.46,
+            67.31,
+            64.74,
+            74.61,
+            67.74,
+            67.15,
+            70.25,
+            63.0,
+            66.05,
+            65.17,
+            64.74
+          ]
         },
         {
-          id: "sovitskit_tier_b", name: "SovitsKit 共卡版 · 档位 B（极致省显存无损）", shortName: "档位 B · 极致省显存", badge: "显存最低 -77%", color: "#06b6d4",
-          summary: "在档位 A 基础上将 22 层 BERT 迁至 CPU BF16 + 多句后台异步预取，常驻显存压至 +751 MiB，音频与档位 A 逐位 100% 相同。",
-          startupMs: 7059, firstReqMs: 6978, graphSetupMs: 32.6,
-          firstPcmP50: 87.66, firstPcmP95: 91.1, firstPcmMin: 83.15, firstPcmMax: 93.61,
-          totalP50: 227.31, totalP95: 237.68, audioSeconds: 4.96, rtfP50: 0.0458, realtimeFactor: 21.82, cancelAckMs: 1.81,
-          vramLoadedDeltaMiB: 693, vramWarmDeltaMiB: 751, vramPeakDeltaMiB: 1132,
-          torchAllocatedMiB: 104.1, torchReservedMiB: 134.0,
-          phaseBreakdown: { gptArMs: 151.3, sovitsMs: 23.6, frontendOtherMs: 52.4 },
-          vramBreakdown: [
-            { label: "G2PW (已迁至 CPU)", mib: 0, color: "#f97316" },
-            { label: "BERT (已迁至 CPU BF16)", mib: 0, color: "#a855f7" },
-            { label: "单 GPT+SoVITS TRT+KV+Scratch", mib: 390, color: "#3b82f6" },
-            { label: "PyTorch 分配器碎片", mib: 30, color: "#eab308" },
-            { label: "CUDA / TRT 运行时底噪", mib: 331, color: "#64748b" }
+          "id": "sovitskit_tier_b",
+          "name": "SovitsKit 低显存档位 · 档位 B（BERT CPU BF16）",
+          "shortName": "档位 B · 低显存档位",
+          "badge": "暖态显存 -76%",
+          "badgeType": "memory",
+          "color": "#06b6d4",
+          "summary": "将 22 层 BERT 迁至 CPU BF16 并启用多句后台预取；RTX 5080 单机暖态显存增量 +751 MiB（正式后 +730 / 峰值 +1,132 MiB，未与其他 GPU 任务并发实测）。",
+          "configTags": [
+            "单 GPT FP16 TRT",
+            "融合 SoVITS TRT",
+            "G2PW CPU FP32",
+            "BERT 22L CPU BF16",
+            "多句异步预取"
           ],
-          audio: { key: "tier_b", rms: 0.13577, peak: 0.8564, clipped: 0, logMelCosVsBase: 0.99908, shaMatch: "与档位 A 100% 逐位一致 (dd7b568c)", shortMatch: "同档位 A 逐位一致" },
-          samplesFirstPcm: [84.57, 87.99, 88.40, 87.99, 86.04, 85.25, 87.70, 93.61, 89.78, 90.67, 90.97, 87.63, 86.52, 83.15, 86.81, 88.40, 83.18, 86.58, 87.99, 87.52]
+          "sampleCount": 20,
+          "startupMs": 7058.64,
+          "firstReqMs": 6978.0,
+          "graphSetupMs": 32.6,
+          "firstPcmP50": 87.66,
+          "firstPcmP95": 91.1,
+          "firstPcmMin": 83.15,
+          "firstPcmMax": 93.61,
+          "totalP50": 227.31,
+          "totalP95": 237.68,
+          "audioSeconds": 4.96,
+          "rtfP50": 0.0458,
+          "realtimeFactor": 21.82,
+          "cancelAckMs": 1.81,
+          "vramLoadedDeltaMiB": 693,
+          "vramWarmDeltaMiB": 751,
+          "vramPostFormalDeltaMiB": 730,
+          "vramPeakDeltaMiB": 1132,
+          "torchAllocatedMiB": 104.1,
+          "torchReservedMiB": 134.0,
+          "torchPeakWarmMiB": 113.1,
+          "phaseBreakdown": {
+            "gptArMs": 151.3,
+            "sovitsMs": 23.6,
+            "frontendOtherMs": 52.4
+          },
+          "vramBreakdownIsEstimate": true,
+          "vramBreakdown": [
+            {
+              "label": "G2PW (已迁至 CPU)",
+              "mib": 0,
+              "color": "#f97316"
+            },
+            {
+              "label": "BERT (已迁至 CPU BF16)",
+              "mib": 0,
+              "color": "#a855f7"
+            },
+            {
+              "label": "单 GPT+SoVITS TRT+KV+Scratch (估算)",
+              "mib": 390,
+              "color": "#3b82f6"
+            },
+            {
+              "label": "PyTorch 分配器余量 (实测差值)",
+              "mib": 30,
+              "color": "#eab308"
+            },
+            {
+              "label": "CUDA / TRT 底噪 (估算)",
+              "mib": 331,
+              "color": "#64748b"
+            }
+          ],
+          "audio": {
+            "key": "tier_b",
+            "rms": 0.13577,
+            "peak": 0.8564,
+            "clipped": 0,
+            "logMelCosVsBase": 0.99908,
+            "avgSpecCosVsBase": 0.99351,
+            "pcmSha256": "dd7b568cd225b78462dabcfb1dc863adca3616d6d4a8f40b4f74ac5d4f9cc1b5",
+            "shaMatch": "已测样本同档位 A SHA256 一致 (dd7b568c)",
+            "shortMatch": "已测样本同 A 一致"
+          },
+          "multiSentence": {
+            "audioSeconds": 8.62,
+            "firstPcmMs": 90.8,
+            "totalMs": 354.6,
+            "rtf": 0.0411,
+            "pcmSha256": "d2b14d486d7250bcd070fd49e79f53ebba997fdf1af00f06eb5574eab0cd9be1"
+          },
+          "samplesFirstPcm": [
+            84.57,
+            87.99,
+            88.4,
+            87.99,
+            86.04,
+            85.25,
+            87.7,
+            93.61,
+            89.78,
+            90.67,
+            90.97,
+            87.63,
+            86.52,
+            83.15,
+            86.81,
+            88.4,
+            83.18,
+            86.58,
+            87.99,
+            87.52
+          ]
         }
       ],
-      cpuProfiles: [
+      "cpuProfiles": [
         {
-          id: "official_cpu", name: "官方 GPT-SoVITS 源码 (纯 CPU)", shortName: "官方原版 (CPU)", badge: "CPU 官方基线", color: "#94a3b8",
-          startupMs: 5241.4, firstReqMs: 3005.7, firstPcmMs: 2041.3, totalMs: 4063.2,
-          audioSeconds: 5.4, rtf: 0.7524, realtimeFactor: 1.33, cancelAckMs: 192.4,
-          speakerEmbeddingCalls: 2, speakerEmbeddingMs: 415.5, vramMiB: 0, rssLoadedMiB: 3250, rssWarmMiB: 4450,
-          phaseBreakdown: { gptArMs: 1970.0, sovitsMs: 1290.0, speakerMs: 415.5, frontendOtherMs: 387.7 },
-          audio: { key: "official_cpu", rms: 0.1356, clipped: 0, waveCorr: 1.0, label: "官方 CPU 基准波形 (5.40s)" }
+          "id": "official_cpu",
+          "name": "官方 GPT-SoVITS 源码 (纯 CPU)",
+          "shortName": "官方原版 (CPU)",
+          "badge": "CPU 官方基线",
+          "color": "#94a3b8",
+          "summary": "上游 e91506f 原版 PyTorch CPU，每次请求动态拼接 KV Cache、重复提取说话人特征，无懒导入。",
+          "configTags": [
+            "PyTorch CPU FP32",
+            "动态 torch.cat KV",
+            "BERT 24L FP32",
+            "每次重算 SV 特征",
+            "0 VRAM"
+          ],
+          "startupMs": 5241.4,
+          "firstReqMs": 3005.7,
+          "firstPcmMs": 2041.3,
+          "totalMs": 4063.2,
+          "audioSeconds": 5.4,
+          "rtf": 0.7524,
+          "realtimeFactor": 1.33,
+          "cancelAckMs": 192.4,
+          "speakerEmbeddingCalls": 2,
+          "speakerEmbeddingMs": 415.5,
+          "vramMiB": 0,
+          "rssLoadedMiB": 3250,
+          "rssWarmMiB": 4450,
+          "phaseBreakdown": {
+            "gptArMs": 1970.0,
+            "sovitsMs": 1290.0,
+            "speakerMs": 415.5,
+            "frontendOtherMs": 387.7
+          },
+          "audio": {
+            "key": "official_cpu",
+            "rms": 0.1356,
+            "clipped": 0,
+            "waveCorr": 1.0,
+            "pcmSha256": "d49c8de90ba48e7df4b6c0144b3cebd3ec11a6d1013e02d81799d6ec6557656a",
+            "label": "官方 CPU 基准波形 (5.40s · d49c8de9)"
+          },
+          "samplesFirstPcm": [
+            2041.3,
+            1960.9,
+            1905.1,
+            1931.5
+          ]
         },
         {
-          id: "sovitskit_cpu", name: "SovitsKit 优化版 (纯 CPU · npm 开箱即用)", shortName: "SovitsKit (纯 CPU)", badge: "无显卡推荐", color: "#10b981",
-          startupMs: 4742.5, firstReqMs: 3237.0, firstPcmMs: 1595.5, firstPcmFp32Ms: 1547.1, totalMs: 3186.8, totalFp32Ms: 3181.1,
-          audioSeconds: 5.4, rtf: 0.5902, realtimeFactor: 1.69, cancelAckMs: 182.6,
-          speakerEmbeddingCalls: 0, speakerEmbeddingMs: 0, vramMiB: 0, rssLoadedMiB: 3096, rssWarmMiB: 4281,
-          phaseBreakdown: { gptArMs: 1791.0, sovitsMs: 1045.9, speakerMs: 0, frontendOtherMs: 349.9 },
-          audio: { key: "sovitskit_cpu", rms: 0.1355, clipped: 0, waveCorr: 0.99708, waveCorrFp32: 1.0, label: "波形相关 0.9971 (BF16) · 1.0000 (FP32)" }
+          "id": "sovitskit_cpu",
+          "name": "SovitsKit 优化版 (纯 CPU · npm 开箱即用)",
+          "shortName": "SovitsKit (纯 CPU)",
+          "badge": "无显卡推荐",
+          "color": "#10b981",
+          "summary": "静态预分配 KV Cache + 22 层 BERT BF16 + 说话人/ge 跨请求缓存 + 去 TorchScript 懒导入，无需独显与 TensorRT。",
+          "configTags": [
+            "静态 KV 零拷贝",
+            "BERT 22L CPU BF16",
+            "SV + ge 跨请求缓存",
+            "去 TorchScript 懒导入",
+            "0 VRAM"
+          ],
+          "startupMs": 4742.5,
+          "firstReqMs": 3237.0,
+          "firstPcmMs": 1595.5,
+          "firstPcmFp32Ms": 1547.1,
+          "totalMs": 3186.8,
+          "totalFp32Ms": 3181.1,
+          "audioSeconds": 5.4,
+          "rtf": 0.5901,
+          "realtimeFactor": 1.69,
+          "cancelAckMs": 182.6,
+          "speakerEmbeddingCalls": 0,
+          "speakerEmbeddingMs": 0,
+          "vramMiB": 0,
+          "rssLoadedMiB": 3096,
+          "rssWarmMiB": 4281,
+          "phaseBreakdown": {
+            "gptArMs": 1791.0,
+            "sovitsMs": 1045.9,
+            "speakerMs": 0,
+            "frontendOtherMs": 349.9
+          },
+          "audio": {
+            "key": "sovitskit_cpu",
+            "rms": 0.1355,
+            "clipped": 0,
+            "waveCorr": 0.99708,
+            "waveCorrFp32": 1.0,
+            "pcmSha256": "faaf552cb5e1e818cab77ab7cc6c5f13e374ac91597ed44ca2d6505642db0dc9",
+            "label": "波形相关系数 0.9971 (BF16 · faaf552c) · 1.0000 (FP32 相关系数)"
+          },
+          "samplesFirstPcm": [
+            1734.2,
+            1592.3,
+            1598.6,
+            1585.2
+          ]
         }
       ],
-      cpuOptimizations: [
-        { title: "说话人特征 (ERes2Net) + ge 跨请求缓存", gain: "-415 ms / 次", detail: "官方源码在纯 CPU 下每次请求重跑 2 次说话人编码与参考声学投影；SovitsKit 自动缓存 sv_emb 与 ge，暖请求降至 0 ms。" },
-        { title: "GPT AR 静态预分配 KV Cache + 批量采样", gain: "-179 ms / 句", detail: "消除每步 torch.cat 分配与内存复制，结合去 @torch.jit.script 与 4 步一检 EOS 机制，纯 CPU 自回归显著减负。" },
-        { title: "SoVITS 流式文本分支缓存 + SOLA 窗函数缓存", gain: "-244 ms / 句", detail: "TextEncoder 文本分支同句跨分片复用，消除重复计算与 Hann 窗频繁重分配，波形逐位等价。" },
-        { title: "BERT 22 层无损剪枝 + 懒导入重模块", gain: "-499 ms 冷启动", detail: "跳过未使用的第 23/24 层与 LM Head，并推迟 BigVGAN / peft / librosa 导入，npm 服务启动更快、常驻内存更低。" }
+      "cpuOptimizations": [
+        {
+          "title": "说话人特征 (ERes2Net) + ge 跨请求缓存",
+          "gain": "-415 ms / 次",
+          "detail": "官方源码在纯 CPU 下每次请求重跑 2 次说话人编码与参考声学投影；SovitsKit 自动缓存 sv_emb 与 ge，暖请求降至 0 ms。"
+        },
+        {
+          "title": "GPT AR 静态预分配 KV Cache + 批量采样",
+          "gain": "-179 ms / 句",
+          "detail": "消除每步 torch.cat 分配与内存复制，结合去 @torch.jit.script 与 4 步一检 EOS 机制，纯 CPU 自回归显著减负。"
+        },
+        {
+          "title": "SoVITS 流式文本分支缓存 + SOLA 窗函数缓存",
+          "gain": "-244 ms / 句",
+          "detail": "TextEncoder 文本分支同句跨分片复用，消除重复计算与 Hann 窗频繁重分配。"
+        },
+        {
+          "title": "BERT 22 层剪枝 + 懒导入重模块",
+          "gain": "-499 ms 冷启动",
+          "detail": "跳过未使用的第 23/24 层与 LM Head，并推迟 BigVGAN / peft / librosa 导入，启动更快、常驻内存更低。"
+        }
       ]
     };
 
@@ -1134,18 +1585,18 @@ cfg.bertDevice = 'cuda';             // 默认 22 层 GPU FP16 · 首包 68ms / 
 const session = await Session.start(cfg);
 const stream = session.synthesizeStream({ text: '早上好，今天也要打起精神！', seed: 9001, streaming: true });
 for await (const { pcm, sampleRate } of stream) { /* 实时播放 S16LE PCM */ }`,
-      tier_b: `// 档位 B（多任务共卡极致省显存：仅 +751 MiB 显存，与档位 A 逐位 100% 一致）
+      tier_b: `// 档位 B（低显存档位：RTX 5080 单机暖态 +751 MiB / 峰值 +1,132 MiB，已测样本同档位 A SHA256 一致）
 import { Session, loadConfig } from 'sovitskit';
 
 const cfg = await loadConfig('sovitskit.local.json');
 cfg.device = 'cuda';
 cfg.acceleration = 'trt-gpt-sovits';
-cfg.g2pwDevice = 'cpu';              // G2PW CPU FP32（零多音字漂移）
+cfg.g2pwDevice = 'cpu';              // G2PW CPU FP32
 cfg.bertDevice = 'cpu';              // 22 层 BERT 迁至 CPU + 多句异步预取
-cfg.bertCpuDtype = 'bf16';           // 暖首包 87.7ms · 常驻显存仅 +751 MiB (-77.3%)
+cfg.bertCpuDtype = 'bf16';           // 暖首包 87.7ms · 单机暖态显存 +751 MiB
 
 const session = await Session.start(cfg);
-const stream = session.synthesizeStream({ text: '共卡运行 LLM 与 TTS 互不抢占显存。', streaming: true });
+const stream = session.synthesizeStream({ text: '低显存档位同样支持流畅的实时流式语音合成。', streaming: true });
 for await (const { pcm } of stream) { /* 流式输出 */ }`,
       cpu: `// 纯 CPU 模式（无独立显卡 · 0 VRAM · 1.69× 实时倍率 · 开箱即用）
 import { Session, loadConfig } from 'sovitskit';
@@ -1156,7 +1607,7 @@ cfg.acceleration = 'none';
 cfg.cacheSpeaker = true;             // 自动缓存 ERes2Net + ge，省去 415ms/次重算
 cfg.g2pwDevice = 'cpu';
 cfg.bertDevice = 'cpu';
-cfg.bertCpuDtype = 'bf16';           // 需 1.0000 逐位一致时可设为 'fp32'
+cfg.bertCpuDtype = 'bf16';           // 追求最高波形相关度（1.0000）时可设为 'fp32'
 
 const session = await Session.start(cfg);
 const stream = session.synthesizeStream({ text: '没有显卡也能流畅流式合成语音。', streaming: true });
@@ -1460,7 +1911,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         <rect x="${pad.l}" y="${y90}" width="${sx(1650) - pad.l}" height="${pad.t + ph - y90}" fill="rgba(16,185,129,0.08)" />
         <line x1="${pad.l}" y1="${y90}" x2="${pad.l + pw}" y2="${y90}" stroke="#f59e0b" stroke-dasharray="5,4" stroke-width="1.3" />
         <text x="${pad.l + pw - 4}" y="${y90 - 5}" fill="#fbbf24" font-size="10.5" text-anchor="end">90ms 交互首包红线</text>
-        <text x="${pad.l + 8}" y="${pad.t + ph - 8}" fill="#34d399" font-size="10.5">★ 黄金无损区间：显存 &lt; 1.6 GiB &amp; 首包 &lt; 90ms</text>
+        <text x="${pad.l + 8}" y="${pad.t + ph - 8}" fill="#34d399" font-size="10.5">★ 低显存低延迟区：暖态显存 &lt; 1.6 GiB &amp; 首包 &lt; 90ms（零声学量化）</text>
       `;
 
       const frontier = ['sovitskit_tier_b', 'sovitskit_tier_a']
@@ -1517,12 +1968,12 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
       const pad = { l: 48, r: 24, t: 18, b: 32 };
       const W = 920, H = 220;
       const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
-      const maxY = 210;
+      const maxY = 260;
       const sx = i => pad.l + (i / 19) * pw;
       const sy = y => pad.t + ph - (y / maxY) * ph;
 
       let out = '';
-      for (let y = 0; y <= 200; y += 50) {
+      for (let y = 0; y <= 250; y += 50) {
         const gy = sy(y);
         out += `<line x1="${pad.l}" y1="${gy}" x2="${pad.l + pw}" y2="${gy}" stroke="rgba(148,163,184,0.12)" />`;
         out += `<text x="${pad.l - 7}" y="${gy + 4}" fill="#94a3b8" font-size="10" text-anchor="end" font-family="monospace">${y}ms</text>`;
@@ -1533,9 +1984,10 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
 
       DATA.profiles.forEach(p => {
         const isFocus = p.id === selectedId || p.id === 'official_cuda';
-        const pts = p.samplesFirstPcm.map((v, i) => `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
+        const plotSamples = p.samplesFirstPcm.slice(0, 20);
+        const pts = plotSamples.map((v, i) => `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
         out += `<polyline points="${pts}" fill="none" stroke="${p.color}" stroke-width="${isFocus ? 2.4 : 1.5}" opacity="${isFocus ? 0.95 : 0.45}" />`;
-        p.samplesFirstPcm.forEach((v, i) => {
+        plotSamples.forEach((v, i) => {
           out += `<circle cx="${sx(i).toFixed(1)}" cy="${sy(v).toFixed(1)}" r="${isFocus ? 3.2 : 2.2}" fill="${p.color}" opacity="${isFocus ? 1 : 0.55}"><title>${p.shortName} #${i + 1}: ${v} ms</title></circle>`;
         });
       });
@@ -1572,8 +2024,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
       }).join('');
 
       $('race-summary').innerHTML =
-        `当 <strong>${cur.shortName}</strong> 在 <span style="color:#34d399;font-family:var(--mono);">${cur.totalP50.toFixed(0)} ms</span> 全部合成完 4.96s 音频时，` +
-        `相同时间点下官方基线已完成约 <strong>${Math.round((cur.totalP50 / base.totalP50) * 100)}%</strong>（整句参考耗时 ${base.totalP50.toFixed(0)} ms）。`;
+        `示意回放仅依据历史 P50 节点绘制：<strong>${cur.shortName}</strong> 首包返回 <span style="color:#34d399;font-family:var(--mono);">${cur.firstPcmP50.toFixed(1)} ms</span>、整句完成 <span style="color:#34d399;font-family:var(--mono);">${cur.totalP50.toFixed(1)} ms</span>；官方 CUDA 基线（n=100）对应参考值为 ${base.firstPcmP50.toFixed(1)} ms / ${base.totalP50.toFixed(1)} ms（不代表实测发声时刻或中间分片进度）。`;
       updateRaceVisual('.gpu-race-lane', 'race-clock', 'rw-', 'rs-', 'rc-', 'rt-', maxT, maxT);
     }
 
@@ -1591,9 +2042,9 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         $(`${cPfx}${idx}`).style.left = `${((curT / maxT) * 100).toFixed(2)}%`;
         const tag = $(`${tPfx}${idx}`);
         if (elapsedMs < first) {
-          tag.textContent = `等待首包 ${elapsedMs.toFixed(0)}ms…`;
+          tag.textContent = `等待首块 PCM ${elapsedMs.toFixed(0)}ms…`;
         } else if (elapsedMs < total) {
-          tag.textContent = `♪ 已发声 (${first.toFixed(0)}ms 首包) · 流式生成中`;
+          tag.textContent = `首块 PCM 已返回 (${first.toFixed(0)}ms) · 流式传输中`;
         } else {
           tag.textContent = `✓ 完成 ${total.toFixed(0)}ms（首包 ${first.toFixed(0)}ms）`;
         }
@@ -1614,24 +2065,25 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
 
     function renderGpuTable() {
       const ps = DATA.profiles;
-      const cols = ps.map(p => `<th style="color:${p.color}">${p.shortName}</th>`).join('');
+      const cols = ps.map(p => `<th style="color:${p.color}">${p.shortName} (n=${p.sampleCount})</th>`).join('');
       const row = (label, fn) => `<tr><td>${label}</td>${ps.map(fn).join('')}</tr>`;
       $('full-table-gpu').innerHTML = `
         <thead>
-          <tr><th>核心性能 / 资源指标</th>${cols}</tr>
+          <tr><th>核心性能 / 资源指标（RTX 5080 单机空闲基线）</th>${cols}</tr>
         </thead>
         <tbody>
-          ${row('暖态常驻显存增量 (nvidia-smi)', p => `<td class="mono ${p.id==='sovitskit_tier_b'?'hl-cyan':p.id==='sovitskit_tier_a'?'hl-good':'hl-ref'}">+${p.vramWarmDeltaMiB} MiB</td>`)}
-          ${row('加载空载显存增量 (loadedIdle)', p => `<td class="mono">+${p.vramLoadedDeltaMiB} MiB</td>`)}
+          ${row('暖态常驻显存增量 (nvidia-smi)', p => `<td class="mono ${p.id==='sovitskit_tier_b'?'hl-cyan':p.id==='sovitskit_tier_a'?'hl-good':'hl-ref'}">+${p.vramWarmDeltaMiB} MiB${p.vramPostFormalDeltaMiB && p.vramPostFormalDeltaMiB !== p.vramWarmDeltaMiB ? ` (正式后 +${p.vramPostFormalDeltaMiB})` : ''}</td>`)}
+          ${row('加载空载显存增量 (loadedIdle)', p => `<td class="mono">${p.vramLoadedDeltaMiB != null ? '+' + p.vramLoadedDeltaMiB + ' MiB' : '未单独采样'}</td>`)}
           ${row('运行峰值显存增量 (peakDelta)', p => `<td class="mono">+${p.vramPeakDeltaMiB} MiB</td>`)}
-          ${row('PyTorch 暖态 Allocated / Reserved', p => `<td class="mono">${p.torchAllocatedMiB.toFixed(0)} / ${p.torchReservedMiB.toFixed(0)} MiB</td>`)}
+          ${row('PyTorch 暖态 Allocated / Reserved / Peak', p => `<td class="mono">${p.torchAllocatedMiB != null ? `${p.torchAllocatedMiB.toFixed(0)} / ${p.torchReservedMiB.toFixed(0)} / ${p.torchPeakWarmMiB.toFixed(0)} MiB` : `— / — / ${p.torchPeakWarmMiB.toFixed(0)} MiB`}</td>`)}
           ${row('暖首包延迟 TTFA (P50 / P95)', p => `<td class="mono ${p.firstPcmP50 < 75 ? 'hl-good' : p.firstPcmP50 < 95 ? 'hl-cyan' : 'hl-ref'}">${p.firstPcmP50.toFixed(2)} / ${p.firstPcmP95.toFixed(2)} ms</td>`)}
+          ${row('暖首包延迟范围 (Min / Max)', p => `<td class="mono">${p.firstPcmMin.toFixed(2)} / ${p.firstPcmMax.toFixed(2)} ms</td>`)}
           ${row('整句合成耗时 (P50 / P95)', p => `<td class="mono">${p.totalP50.toFixed(2)} / ${p.totalP95.toFixed(2)} ms</td>`)}
-          ${row('实时倍率 (1 / RTF)', p => `<td class="mono ${p.realtimeFactor > 20 ? 'hl-good' : ''}">${p.realtimeFactor.toFixed(1)}× (RTF ${p.rtfP50.toFixed(4)})</td>`)}
+          ${row('实时倍率 (1 / RTF)', p => `<td class="mono ${p.realtimeFactor > 20 ? 'hl-good' : ''}">${p.realtimeFactor.toFixed(2)}× (RTF ${p.rtfP50.toFixed(4)})</td>`)}
           ${row('冷启动到 Ready (startupMs)', p => `<td class="mono">${(p.startupMs/1000).toFixed(2)} s</td>`)}
           ${row('首次请求到首包 (含 JIT/参考)', p => `<td class="mono">${(p.firstReqMs/1000).toFixed(2)} s</td>`)}
-          ${row('流式打断取消确认 (Cancel ACK)', p => `<td class="mono">${p.cancelAckMs.toFixed(2)} ms</td>`)}
-          ${row('音频无损度 (Log-Mel 余弦 / 削波)', p => `<td class="mono">${p.audio.logMelCosVsBase.toFixed(5)} / ${p.audio.clipped} 削波</td>`)}
+          ${row('流式打断取消确认 (Cancel ACK)', p => `<td class="mono">${p.cancelAckMs.toFixed(2)} ms${p.cancelAckNote ? ' *' : ''}</td>`)}
+          ${row('音频一致性 (Log-Mel 余弦 / 削波)', p => `<td class="mono">${p.audio.logMelCosVsBase.toFixed(5)} / ${p.audio.clipped} 削波</td>`)}
         </tbody>
       `;
     }
@@ -1794,7 +2246,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
         `;
       }).join('');
       $('cpu-race-summary').innerHTML =
-        `纯 CPU 模式下，<strong>SovitsKit</strong> 提前 <span style="color:#34d399;font-family:var(--mono);">${(base.firstPcmMs - opt.firstPcmMs).toFixed(0)} ms</span> 吐出首包，整句提前 <span style="color:#34d399;font-family:var(--mono);">${(base.totalMs - opt.totalMs).toFixed(0)} ms</span> 完工（${opt.realtimeFactor.toFixed(2)}× 实时倍率，边播边算无卡顿）。`;
+        `示意回放仅按历史实测节点绘制：<strong>SovitsKit (纯 CPU)</strong> 首包返回 <span style="color:#34d399;font-family:var(--mono);">${opt.firstPcmMs.toFixed(0)} ms</span>、整句完成 <span style="color:#34d399;font-family:var(--mono);">${opt.totalMs.toFixed(0)} ms</span>（${opt.realtimeFactor.toFixed(2)}× 实时倍率）；官方 CPU 基线对应参考值为 ${base.firstPcmMs.toFixed(0)} ms / ${base.totalMs.toFixed(0)} ms。`;
       updateRaceVisual('.cpu-race-lane', 'cpu-race-clock', 'crw-', 'crs-', 'crc-', 'crt-', maxT, maxT);
 
       // CPU Table
@@ -2071,7 +2523,7 @@ for await (const { pcm } of stream) { /* 边合成边播放 */ }`
           liveNote.innerHTML = `本地 Demo 服务已连接，启用实机实验台前请先完成：${steps.join('，并运行 ')}。上方静态实测数据与对比图表可直接浏览。`;
           liveNote.style.display = 'block';
         } else if (!liveCapabilities.hasTrtGpt || !liveCapabilities.hasTrtSovits) {
-          liveNote.innerHTML = '提示：当前本地配置未检测到已构建的 TensorRT 引擎（<code>transformer.plan</code> / <code>flow_decoder.plan</code>）。可直接体验<strong>纯 CPU 模式</strong>或<strong>对照组 PyTorch CUDA</strong>；如需体验 GPU 档位 A/B，请先运行 <code>npx sovitskit prepare-trt-gpt</code> 与 <code>prepare-trt-sovits</code>。';
+          liveNote.innerHTML = '提示：当前本地配置未检测到已构建的 TensorRT 引擎（<code>transformer.plan</code> / <code>flow_decoder.plan</code>）。可直接体验<strong>纯 CPU 模式</strong>或<strong>普通 CUDA（关闭 TRT）</strong>；如需体验 GPU 档位 A/B，请先运行 <code>npx sovitskit prepare-trt-gpt</code> 与 <code>prepare-trt-sovits</code>。';
           liveNote.style.display = 'block';
         } else {
           liveNote.style.display = 'none';

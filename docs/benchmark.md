@@ -2,26 +2,33 @@
 
 ## 1. Verified Reference Benchmarks (0.2.0)
 
-Recorded on **NVIDIA GeForce RTX 5080 (16 GB) + AMD Ryzen 7 9700X (4 threads)** using **GPT-SoVITS V2ProPlus** (upstream commit `e91506f1fba265e1841617c3042a1573206a7351`), identical weights and reference audio, zero acoustic quantization (`zh`, `streaming=true`, `seed=9001`, `topK=5`, `topP=0.8`, `temperature=0.7`). All values match `demo/data.json`.
+Recorded on a **single standalone Windows x64 host** (**NVIDIA GeForce RTX 5080 16 GB, driver 616.92 + AMD Ryzen 7 9700X, 4 threads**) using **GPT-SoVITS V2ProPlus** (upstream commit `e91506f1fba265e1841617c3042a1573206a7351`), identical weights and reference audio, **zero acoustic quantization** (`zh`, `streaming=true`, `seed=9001`, `topK=5`, `topP=0.8`, `temperature=0.7`).
 
-### GPU Streaming (20 warm runs, ~4.9 s output audio)
+- **Sanitized raw verification data**: [benchmark-evidence-0.2.0.json](benchmark-evidence-0.2.0.json) publishes the exact per-run raw sample arrays (`n=100` official CUDA, `n=20` Tier A/B), NVML milestones, PyTorch byte counters, and PCM SHA-256 digests without private audio files.
+- **Percentile method**: All P50 / P95 statistics use linear interpolation (`idx = (n - 1) * q` on sorted samples) and are verified programmatically against `demo/data.json` by `test/benchmark-data.test.mjs`.
+- **Scope disclaimers**:
+  - All VRAM deltas are **single-host RTX 5080 WDDM whole-GPU `nvidia-smi` deltas** against pre-run idle median; they were **not** co-run with other GPU workloads (LLMs, games, or concurrent renderers). Startup/first-request peaks are reported separately from warm steady-state deltas.
+  - Per-module stacked VRAM bars in `demo/` are **ablation / Torch-NVML estimates**, not direct per-module hardware counters; raw NVML milestones and PyTorch allocator bytes are reported below and in `benchmark-evidence-0.2.0.json`.
+  - **Audio parity**: FP16 TensorRT uses zero acoustic quantization (no FP8/INT8), but is **not bit-exact** to PyTorch CUDA (`Log-Mel Cos 0.99908`, `4.96 s` vs `4.88 s`) due to FP16 operator fusion/reordering. Tier A and Tier B produced identical PCM SHA-256 (`dd7b568c...` single-sentence, `d2b14d48...` multi-sentence) on the tested `seed=9001` samples (32 single-sentence + 3 multi-sentence runs).
 
-| Metric | Official GPT-SoVITS (CUDA) | SovitsKit Default (Tier A) | SovitsKit Low-VRAM (Tier B) |
+### GPU Streaming (Official CUDA `n=100` warm runs; Tier A/B `n=20` warm runs)
+
+| Metric | Official GPT-SoVITS (CUDA, `n=100`) | SovitsKit Default · Tier A (`n=20`) | SovitsKit Low-VRAM · Tier B (`n=20`) |
 | --- | --- | --- | --- |
-| Configuration | PyTorch FP16 + G2PW CUDA FP32 + 24L BERT CUDA | 3-plan FP16 TRT + G2PW CPU FP32 + 22L BERT GPU FP16 | 3-plan FP16 TRT + G2PW CPU FP32 + 22L BERT CPU BF16 + async prefetch |
-| Process Startup (`startupMs`) | 13,746 ms | 7,794 ms | 7,059 ms |
-| First Request (`firstReqMs`) | 39,413 ms | 17,551 ms | 6,978 ms |
+| Configuration | Unpatched PyTorch FP16 + G2PW CUDA FP32 + 24L BERT CUDA | 3-plan FP16 TRT + G2PW CPU FP32 + 22L BERT GPU FP16 | 3-plan FP16 TRT + G2PW CPU FP32 + 22L BERT CPU BF16 + async prefetch |
+| Process Startup (`startupMs`) | 7,855 ms | 7,794 ms | 7,059 ms |
+| First Request (`firstReqFirstPcmMs`) | 11,910 ms | 17,551 ms | 6,978 ms |
 | Step CUDA Graph Setup | 0 ms | 29.0 ms | 32.6 ms |
-| **Warm TTFA P50 / P95** | 166.3 ms / 192.4 ms | **68.1 ms / 74.8 ms** (-59.0%) | **87.7 ms / 91.1 ms** (-47.3%) |
-| **Warm TTFA Min / Max** | 157.7 ms / 205.0 ms | 63.0 ms / 78.8 ms | 83.2 ms / 93.6 ms |
-| **Warm Total P50 / P95** | 671.3 ms / 738.7 ms | **207.9 ms / 223.1 ms** (-69.0%) | **227.3 ms / 237.7 ms** (-66.1%) |
-| Real-Time Factor (`1 / RTF`) | 7.27× (RTF 0.1376) | **23.86×** (RTF 0.0419) | **21.82×** (RTF 0.0458) |
-| Cancel ACK Latency | 5.9 ms | **1.1 ms** | 1.8 ms |
-| **Warm Resident VRAM Δ** | +3,315 MiB | **+1,414 MiB** (-57.3%) | **+751 MiB** (-77.3%) |
-| Loaded Idle / Peak VRAM Δ | +2,850 / +3,315 MiB | +1,303 / +2,009 MiB | +693 / +1,132 MiB |
-| Torch Allocated / Reserved | 1,390 / 1,740 MiB | 685.8 / 744.0 MiB | 104.1 / 134.0 MiB |
+| **Warm TTFA P50 / P95** | 166.31 ms / 192.41 ms | **68.10 ms / 74.82 ms** (-59.1%) | **87.66 ms / 91.10 ms** (-47.3%) |
+| **Warm TTFA Min / Max** | 142.87 ms / 246.30 ms | 63.00 ms / 78.77 ms | 83.15 ms / 93.61 ms |
+| **Warm Total P50 / P95** | 671.30 ms / 738.66 ms | **207.92 ms / 223.07 ms** (-69.0%) | **227.31 ms / 237.68 ms** (-66.1%) |
+| Output Audio / Real-Time Factor | 4.88 s · 7.27× (RTF 0.1376) | 4.96 s · **23.86×** (RTF 0.0419) | 4.96 s · **21.82×** (RTF 0.0458) |
+| Cancel ACK Latency | 5.68 ms (`py311-cuda-interface`) | **1.10 ms** | 1.81 ms |
+| **Warm Steady VRAM Δ (NVML)** | +3,152 MiB (warm plateau median) | **+1,414 MiB** post-first / +1,485 MiB post-formal (-55.1% / -52.9%) | **+751 MiB** post-first / +730 MiB post-formal (-76.2% / -76.8%) |
+| Loaded Idle / **Peak VRAM Δ** | — / +3,315 MiB peak | +1,303 MiB / **+2,009 MiB peak** (-39.4%) | +693 MiB / **+1,132 MiB peak** (-65.9%) |
+| Torch Allocated / Reserved / Peak | — / — / 1,410.3 MiB peak | 685.8 / 744.0 / 694.8 MiB | 104.1 / 134.0 / 113.2 MiB |
 | Multi-Sentence (8.62 s audio) | — | 79.5 ms TTFA / 344.0 ms total (RTF 0.0399) | 90.8 ms TTFA / 354.6 ms total (RTF 0.0411) |
-| Audio Parity (Log-Mel Cos) | 1.0000 (Baseline) | 0.9991 (bit-exact across runs) | 0.9991 (100% bit-exact to Tier A) |
+| Audio Parity (Tested Samples) | Baseline (`9c04f515`) | Log-Mel Cos 0.9991 vs official; 32/32 self-consistent (`dd7b568c`) | Log-Mel Cos 0.9991 vs official; matches Tier A SHA-256 on tested 32+3 samples (`dd7b568c`) |
 
 ### Pure CPU Streaming (0 VRAM, AMD Ryzen 7 9700X 4 threads, 5.40 s output audio)
 
@@ -34,9 +41,9 @@ Recorded on **NVIDIA GeForce RTX 5080 (16 GB) + AMD Ryzen 7 9700X (4 threads)** 
 | Cancel ACK Latency | 192.4 ms | **182.6 ms** | -5.1% |
 | Speaker Embedding (Warm) | 415.5 ms (2 calls) | **0 ms** (cached) | -415.5 ms |
 | Warm RSS / VRAM | 4,450 MiB / 0 MiB | 4,281 MiB / 0 MiB | -169 MiB RSS |
-| Waveform Correlation vs Official | 1.0000 (Baseline) | 0.9971 (BF16) / 1.0000 (FP32) | Lossless |
+| Waveform Correlation vs Official | 1.0000 (`d49c8de9`) | 0.9971 (BF16, `faaf552c`) / 1.0000 (FP32 correlation only; does not independently assert SHA-256 identity) | Zero acoustic quantization |
 
-> To explore charts, VRAM breakdowns, audio comparisons, and run live streaming synthesis locally from the GitHub source checkout, run `npm run build; node demo/server.mjs` and open `http://127.0.0.1:9890`.
+> To browse the **historical benchmark replay** and optionally run **local Live Lab synthesis** from a GitHub source checkout (the npm tarball does not include `demo/`, and the repo contains no sample WAVs), run `npm run build; node demo/server.mjs` and open `http://127.0.0.1:9890`.
 
 ---
 
@@ -56,7 +63,7 @@ npm start -- bench --config sovitskit.local.json --text "早上好，今天也�
 | --- | --- |
 | `startupMs` | Manager wall time from before `Session.start` to `ready`; includes path checks, child spawn, imports, model load, and TRT deserialization. |
 | `loadMs` | Worker wall time from reading config to emitting `ready`. |
-| `requestToFirstPcmMs` | Manager monotonic clock from sending a request to receiving the first non-empty PCM16 event (excludes JSON headers/`ready`; includes IPC/base64). |
+| `requestToFirstPcmMs` | Manager monotonic clock from sending a request to receiving the first non-empty PCM16 event (excludes JSON headers/`ready`; includes IPC/base64; not speaker playback onset). |
 | `totalMs` | Same request origin to `done` after PCM writes (excludes final WAV header publication/copy). |
 | `processStartToFirstPcmMs` | `startupMs + requestToFirstPcmMs`, applicable only to run 0. |
 | `audioSeconds`, `rtf` | Actual PCM frames / sample rate; `(totalMs / 1000) / audioSeconds`. |

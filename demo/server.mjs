@@ -166,7 +166,7 @@ async function startLiveSession(mode) {
     const cfg = await loadConfig(configPath);
     if (mode === 'tier_a') {
       if (!cfg.trtGptDirectory || !cfg.trtSovitsDirectory) {
-        throw new Error('GPU 档位 A 需要已配置的 trtGptDirectory 与 trtSovitsDirectory（请先运行 npx sovitskit prepare-trt-gpt 与 prepare-trt-sovits，或切换为纯 CPU / 对照组 CUDA 模式）');
+        throw new Error('GPU 档位 A 需要已配置的 trtGptDirectory 与 trtSovitsDirectory（请先运行 npx sovitskit prepare-trt-gpt 与 prepare-trt-sovits，或切换为纯 CPU / 普通 CUDA（关闭 TRT）模式）');
       }
       cfg.device = 'cuda';
       cfg.g2pwDevice = 'cpu';
@@ -174,7 +174,7 @@ async function startLiveSession(mode) {
       cfg.acceleration = 'trt-gpt-sovits';
     } else if (mode === 'tier_b') {
       if (!cfg.trtGptDirectory || !cfg.trtSovitsDirectory) {
-        throw new Error('GPU 档位 B 需要已配置的 trtGptDirectory 与 trtSovitsDirectory（请先运行 npx sovitskit prepare-trt-gpt 与 prepare-trt-sovits，或切换为纯 CPU / 对照组 CUDA 模式）');
+        throw new Error('GPU 档位 B 需要已配置的 trtGptDirectory 与 trtSovitsDirectory（请先运行 npx sovitskit prepare-trt-gpt 与 prepare-trt-sovits，或切换为纯 CPU / 普通 CUDA（关闭 TRT）模式）');
       }
       cfg.device = 'cuda';
       cfg.g2pwDevice = 'cpu';
@@ -190,7 +190,8 @@ async function startLiveSession(mode) {
       cfg.cacheSpeaker = true;
       delete cfg.trtGptDirectory;
       delete cfg.trtSovitsDirectory;
-    } else if (mode === 'official_cuda') {
+    } else if (mode === 'plain_cuda' || mode === 'official_cuda') {
+      mode = 'plain_cuda';
       cfg.device = 'cuda';
       cfg.g2pwDevice = 'cuda';
       cfg.bertDevice = 'cuda';
