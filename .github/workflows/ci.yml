@@ -37,4 +37,11 @@ jobs:
           python-version: '3.11'
 
       - name: Run zero-dependency Python unit tests
-        run: python -m unittest test/upstream_patch_test.py test/native_paths_test.py test/startup_profile_test.py
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s test -p "upstream_patch_test.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s test -p "native_paths_test.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s test -p "startup_profile_test.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
