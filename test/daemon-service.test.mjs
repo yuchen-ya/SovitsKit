@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream';
 import { request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, readFile, rm, copyFile, access } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, copyFile, access, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import {
@@ -966,7 +966,7 @@ test('CLI supports prepare-ov-frontend and prepare-igpu-native option parsing an
 });
 
 test('service-windows.ps1 stores npm consumer state outside node_modules, persists install options, and supports startup fallback', { skip: process.platform !== 'win32' }, async () => {
-  const dir = await mkdtemp(resolve(tmpdir(), 'sovitskit-svc-win-'));
+  const dir = await realpath(await mkdtemp(resolve(tmpdir(), 'sovitskit-svc-win-')));
   const appDir = resolve(dir, 'my-app');
   const pkgDir = resolve(appDir, 'node_modules/sovitskit');
   const startupDir = resolve(dir, 'startup');
