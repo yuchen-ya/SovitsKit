@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream';
 import { request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, copyFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import {
@@ -961,6 +961,101 @@ test('CLI supports prepare-ov-frontend and prepare-igpu-native option parsing an
       assert.doesNotMatch(missingAssets.stderr, /requires device=cuda|Unknown option/);
     }
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('service-windows.ps1 stores npm consumer state outside node_modules, persists install options, and supports startup fallback', { skip: process.platform !== 'win32' }, async () => {
+  const dir = await mkdtemp(resolve(tmpdir(), 'sovitskit-svc-win-'));
+  const appDir = resolve(dir, 'my-app');
+  const pkgDir = resolve(appDir, 'node_modules/sovitskit');
+  const startupDir = resolve(dir, 'startup');
+  const taskName = `SovitsKitTest_${randomUUID().slice(0, 8)}`;
+  const scriptDest = resolve(pkgDir, 'scripts/service-windows.ps1');
+  const runSvc = (args) => spawnSync(
+    'powershell',
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptDest, ...args],
+    { cwd: appDir, encoding: 'utf8', windowsHide: true },
+  );
+  try {
+    await mkdir(resolve(pkgDir, 'scripts'), { recursive: true });
+    await mkdir(resolve(pkgDir, 'dist'), { recursive: true });
+    await mkdir(startupDir, { recursive: true });
+    await copyFile(resolve('scripts/service-windows.ps1'), scriptDest);
+    await writeFile(resolve(pkgDir, 'dist/cli.js'), '// stub cli\n');
+    const cfgPath = resolve(appDir, 'sovitskit.local.json');
+    await writeFile(cfgPath, JSON.stringify({ schemaVersion: 1 }, null, 2));
+
+    // 1. Install using startup autostart mode with custom port & queue policy
+    const inst = runSvc([
+      'install',
+      '-TaskName', taskName,
+      '-ConfigPath', '.\\sovitskit.local.json',
+      '-Port', '19879',
+      '-BusyPolicy', 'queue',
+      '-QueueCapacity', '8',
+      '-AutostartMode', 'startup',
+      '-StartupDir', startupDir,
+    ]);
+    assert.equal(inst.status, 0, inst.stderr || inst.stdout);
+    const instJson = JSON.parse(inst.stdout);
+    assert.equal(instJson.installed, true);
+    assert.equal(instJson.autostartMethod, 'startup-shortcut');
+    assert.equal(instJson.endpoint, 'http://127.0.0.1:19879');
+    assert.equal(instJson.config, cfgPath);
+    assert.equal(instJson.launcher, resolve(appDir, '.sovitskit/service-launcher.vbs'));
+    assert.equal(instJson.logFile, resolve(appDir, '.sovitskit/logs/service.log'));
+    assert.equal(instJson.controlFile, resolve(appDir, '.sovitskit/service.control.json'));
+    assert.equal(instJson.startupShortcut, resolve(startupDir, `${taskName}.lnk`));
+
+    // Never write private state into node_modules/sovitskit/.sovitskit
+    const nmStateExists = await access(resolve(pkgDir, '.sovitskit')).then(() => true, () => false);
+    assert.equal(nmStateExists, false);
+
+    // Launcher uses appDir as CurrentDirectory and carries installed CLI options
+    const vbs = await readFile(resolve(appDir, '.sovitskit/service-launcher.vbs'), 'utf8');
+    assert.ok(vbs.includes(`shell.CurrentDirectory = "${appDir}"`), vbs);
+    assert.ok(vbs.includes('--port 19879'), vbs);
+    assert.ok(vbs.includes('--busy-policy queue'), vbs);
+    assert.ok(vbs.includes('--queue-capacity 8'), vbs);
+    assert.ok(await access(resolve(startupDir, `${taskName}.lnk`)).then(() => true, () => false));
+
+    // 2. status with ZERO flags restores persisted port/paths/startupDir from service-install.json
+    const st = runSvc(['status']);
+    assert.equal(st.status, 0, st.stderr || st.stdout);
+    const stJson = JSON.parse(st.stdout);
+    assert.equal(stJson.endpoint, 'http://127.0.0.1:19879');
+    assert.equal(stJson.config, cfgPath);
+    assert.equal(stJson.logFile, resolve(appDir, '.sovitskit/logs/service.log'));
+    assert.equal(stJson.controlFile, resolve(appDir, '.sovitskit/service.control.json'));
+    assert.equal(stJson.startupShortcutInstalled, true);
+    assert.equal(stJson.autostartMethod, 'startup-shortcut');
+
+    // 3. uninstall with ZERO flags removes startup shortcut, launcher, and metadata
+    const uninst = runSvc(['uninstall']);
+    assert.equal(uninst.status, 0, uninst.stderr || uninst.stdout);
+    const uninstJson = JSON.parse(uninst.stdout);
+    assert.equal(uninstJson.uninstalled, true);
+    assert.equal(uninstJson.removedStartupShortcut, true);
+    assert.equal(await access(resolve(startupDir, `${taskName}.lnk`)).then(() => true, () => false), false);
+    assert.equal(await access(resolve(appDir, '.sovitskit/service-launcher.vbs')).then(() => true, () => false), false);
+    assert.equal(await access(resolve(appDir, '.sovitskit/service-install.json')).then(() => true, () => false), false);
+
+    // 4. Auto mode succeeds regardless of elevation (Scheduled Task when elevated, Startup shortcut otherwise)
+    const autoInst = runSvc([
+      'install',
+      '-TaskName', taskName,
+      '-ConfigPath', '.\\sovitskit.local.json',
+      '-Port', '19880',
+      '-AutostartMode', 'auto',
+      '-StartupDir', startupDir,
+    ]);
+    assert.equal(autoInst.status, 0, autoInst.stderr || autoInst.stdout);
+    const autoJson = JSON.parse(autoInst.stdout);
+    assert.equal(autoJson.installed, true);
+    assert.ok(['scheduled-task', 'startup-shortcut'].includes(autoJson.autostartMethod), autoJson.autostartMethod);
+  } finally {
+    runSvc(['uninstall']);
     await rm(dir, { recursive: true, force: true });
   }
 });

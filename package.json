@@ -1,6 +1,6 @@
 {
   "name": "sovitskit",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Windows developer SDK/CLI and local PCM streaming service for GPT-SoVITS (TensorRT GPU, Zero-PyTorch iGPU, Pure CPU & supervised daemon)",
   "author": "yuchen-ya",
   "keywords": [
@@ -44,6 +44,11 @@
     "scripts/prepare-runtime.ps1",
     "scripts/apply-upstream-patch.py",
     "scripts/service-windows.ps1",
+    "native/ggml_gpt/build.ps1",
+    "native/ggml_gpt/sovitskit_ggml_gpt.cpp",
+    "native/ggml_gpt/sovitskit_ggml_gpt.h",
+    "native/ggml_gpt/third_party/ggml/*.h",
+    "native/ggml_gpt/third_party/ggml/LICENSE",
     "licenses/*.txt",
     "THIRD_PARTY_NOTICES.md",
     "docs/benchmark.md",
@@ -60,6 +65,7 @@
     "docs/developer-setup.md",
     "docs/models.md",
     "docs/releases/0.3.0.md",
+    "docs/releases/0.3.1.md",
     "requirements/cpu-inputs.sources.json",
     "requirements/gpu-inputs.sources.json",
     "scripts/fetch-inputs.mjs"

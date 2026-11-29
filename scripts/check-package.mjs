@@ -13,7 +13,7 @@ const run=(args,cwd)=>exec(process.execPath,args,{cwd,windowsHide:true,maxBuffer
 try {
   await mkdir(source);await mkdir(consumer);
   const pkg=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
-  const roots=new Set(['src','python','patches','portable','requirements','docs','licenses','scripts']);
+  const roots=new Set(['src','python','patches','portable','requirements','docs','licenses','scripts','native']);
   const selected=await files(root,(path,isDir)=>{
     const top=path.split('/')[0];
     if(isDir)return roots.has(top);

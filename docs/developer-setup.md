@@ -168,17 +168,18 @@ node "$kit/dist/cli.js" serve --config sovitskit.local.json --port 9879
 
 适用于无独显或不希望占用独显显存的 Windows 主机（如 AMD/Intel 核显）：
 
-1. **构建原生 GGML-Vulkan GPT 桥接 DLL**（需 MSVC x64 与自备 `ggml.dll` / `ggml-base.dll` / `ggml-vulkan.dll` / `ggml-cpu-*.dll`，如来自官方 `llama.cpp` Vulkan 发行版）：
+1. **构建原生 GGML-Vulkan GPT 桥接 DLL**（需 MSVC x64 与自备 `ggml.dll` / `ggml-base.dll` / `ggml-vulkan.dll` / `ggml-cpu-*.dll`，如来自官方 `llama.cpp` Vulkan 发行版；脚本会自动编译并将 `sovitskit_ggml_gpt.dll` 安装到 `-GgmlBinDir`，且在 npm 安装场景下不会向 `node_modules` 写入构建产物）：
    ```powershell
-   powershell -File native/ggml_gpt/build.ps1 -GgmlBinDir .sovitskit/runtimes/ggml-vulkan/bin
+   powershell -File "$kit/native/ggml_gpt/build.ps1" -GgmlBinDir .sovitskit/runtimes/ggml-vulkan/bin
    ```
-2. **一次性导出核显原生资产**（在装有 `requirements/igpu.txt` 的构建环境中执行一次，生成 `ggml-gpt/`、`ov-sovits/`、`ov-frontend/` 与 `reference-native/`）：
+2. **一次性导出核显原生资产**（在装有 `requirements/igpu.txt` 的构建环境中执行一次，生成 `ggml-gpt/`、`ov-sovits/`、`ov-frontend/` 与 `reference/`）：
    ```powershell
    .\node_modules\.bin\sovitskit.cmd prepare-igpu-native --config sovitskit.local.json --out .sovitskit/engines/my-voice-igpu
    ```
-3. **准备轻量 Zero-PyTorch 运行环境**（仅 7 个依赖包，无需 `torch` / `transformers` / `onnxruntime`）：
+3. **准备轻量 Zero-PyTorch 运行环境**（仅 7 个依赖包，无需 `torch` / `transformers` / `onnxruntime`；在具备 x64 MSVC 的 Developer PowerShell 中安装以编译 `jieba_fast`，亦可用第 2 节的 `conda-forge` 独立环境）：
    ```powershell
    py -3.11 -m venv .sovitskit/runtimes/igpu-native
+   .\.sovitskit\runtimes\igpu-native\Scripts\python.exe -m pip install -r "$kit/requirements/build.txt"
    .\.sovitskit\runtimes\igpu-native\Scripts\python.exe -m pip install -r "$kit/requirements/igpu-native.txt"
    ```
 4. **配置 `device: "igpu"`, `acceleration: "ggml-ov-native"`**（填入 `ggmlGptDirectory`、`ggmlBinDirectory`、`ovSovitsDirectory`、`ovFrontendDirectory`、`referenceNativePath`），可用 `ovSovitsPrecision: "bf16"`（默认推荐，`284 ms` 首包 / `5.24×` 实时）或 `"f32"`（SoVITS FP32 参考）。
@@ -188,6 +189,8 @@ node "$kit/dist/cli.js" serve --config sovitskit.local.json --port 9879
    powershell -File "$kit/scripts/service-windows.ps1" start
    powershell -File "$kit/scripts/service-windows.ps1" status
    ```
+   - 所有服务状态（`service-launcher.vbs`、`service-install.json`、`logs\service.log`、`service.control.json`）均写入应用目录 `.sovitskit/`（绝不写入 `node_modules`），`install` 持久化全部参数后，后续 `start` / `stop` / `restart` / `status` / `logs` / `uninstall` 无需重复传参。
+   - 默认 `-AutostartMode auto`：管理员权限下注册 `AtLogOn` 计划任务；普通非管理员权限下自动降级为当前用户 Windows 启动目录（`Startup`）无窗口快捷方式（也可显式指定 `-AutostartMode task` 或 `-AutostartMode startup`）。
 
 <a id="prebuilt-wheels"></a>
 

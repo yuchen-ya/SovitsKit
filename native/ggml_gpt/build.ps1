@@ -1,15 +1,20 @@
 param(
     [string]$GgmlBinDir = "",
-    [string]$BuildDir = ""
+    [string]$BuildDir = "",
+    [switch]$NoInstallToBinDir
 )
 
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..\..")).Path
+$IsNodeModulesInstall = ($ScriptDir -match '(^|[\\/])node_modules([\\/]|$)')
+$CallerCwd = (Get-Location).Path
 
 if (-not $GgmlBinDir) {
     if ($env:SOVITSKIT_GGML_BIN_DIR) {
         $GgmlBinDir = $env:SOVITSKIT_GGML_BIN_DIR
+    } elseif (Test-Path (Join-Path $CallerCwd ".sovitskit\runtimes\ggml-vulkan\bin")) {
+        $GgmlBinDir = Join-Path $CallerCwd ".sovitskit\runtimes\ggml-vulkan\bin"
     } elseif (Test-Path (Join-Path $RepoRoot ".sovitskit\runtimes\ggml-vulkan\bin")) {
         $GgmlBinDir = Join-Path $RepoRoot ".sovitskit\runtimes\ggml-vulkan\bin"
     } else {
@@ -17,7 +22,11 @@ if (-not $GgmlBinDir) {
     }
 }
 if (-not $BuildDir) {
-    $BuildDir = Join-Path $ScriptDir "build"
+    if ($IsNodeModulesInstall) {
+        $BuildDir = Join-Path $CallerCwd ".sovitskit\build\ggml-gpt"
+    } else {
+        $BuildDir = Join-Path $ScriptDir "build"
+    }
 }
 
 $GgmlBinDir = (Resolve-Path $GgmlBinDir).Path
@@ -126,3 +135,25 @@ if (Test-Path $outDll) {
 Move-Item -Force $tmpDll $outDll
 
 Write-Host "[build] Built $outDll ($((Get-Item $outDll).Length) bytes)"
+
+if (-not $NoInstallToBinDir) {
+    $normBuild = [System.IO.Path]::GetFullPath($BuildDir).TrimEnd('\', '/')
+    $normBin = [System.IO.Path]::GetFullPath($GgmlBinDir).TrimEnd('\', '/')
+    if (-not $normBuild.Equals($normBin, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $installedDll = Join-Path $GgmlBinDir "sovitskit_ggml_gpt.dll"
+        Get-ChildItem -Path $GgmlBinDir -Filter "sovitskit_ggml_gpt.prev.*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+            Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $installedDll) {
+            try {
+                Remove-Item -Force $installedDll -ErrorAction Stop
+            } catch {
+                $prevInstalled = Join-Path $GgmlBinDir "sovitskit_ggml_gpt.prev.$PID.dll"
+                Move-Item -Force $installedDll $prevInstalled
+                Write-Host "[build] Existing installed DLL in use; rotated to $(Split-Path -Leaf $prevInstalled)"
+            }
+        }
+        Copy-Item -Force $outDll $installedDll
+        Write-Host "[build] Installed $installedDll"
+    }
+}

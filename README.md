@@ -95,5 +95,5 @@ try {
 | [原始脱敏实测数据](docs/benchmark-evidence-0.3.0.json) | 可直接复算的原始样本数组、NVML/RSS 里程碑与 PCM SHA-256 哈希 |
 | [持久化参考特征缓存](docs/reference-features.md) | 跨进程固定参考音频特征缓存 (`referenceFeaturesDirectory`) |
 | [本地便携工具](docs/portable-runtime.md) | 可选本地运行时导入、校验与便携启动脚本 |
-| [0.3.0 发布说明](docs/releases/0.3.0.md) | 0.3.0 核显原生与守护服务更新日志（历史：[0.2.0](docs/releases/0.2.0.md) / [0.1.0](docs/releases/0.1.0.md)） |
+| [0.3.1 发布说明](docs/releases/0.3.1.md) | 0.3.1 npm 消费端服务与核显源码打包修复（历史：[0.3.0](docs/releases/0.3.0.md) / [0.2.0](docs/releases/0.2.0.md) / [0.1.0](docs/releases/0.1.0.md)） |
 | [第三方许可声明](THIRD_PARTY_NOTICES.md) | MIT / Apache-2.0 归属、`ggml` / OpenVINO / 上游补丁修改说明与许可边界 |
