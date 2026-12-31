@@ -1,9 +1,11 @@
 // MIT. Local resident TTS HTTP service supporting reject, bounded queue, and preempt busy policies.
 import { createServer, type ServerResponse, type IncomingMessage } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import type { Session, Request, Metrics } from './index.js';
+import type { Session, Metrics } from './index.js';
+import { InvalidSpeechInput, validateSpeechInput } from './request.js';
 import type { SynthesisStream } from './pcm-stream.js';
 import type { SupervisedSession, SessionLike, SupervisorHealthInfo } from './supervisor.js';
+import { VoicePool, type VoiceRequest } from './voice-pool.js';
 
 export type BusyPolicy = 'reject' | 'queue' | 'preempt';
 
@@ -67,18 +69,26 @@ async function write(response: ServerResponse, pcm: Buffer) {
   });
 }
 
-function speech(value: Record<string, unknown>): Request {
+function speech(value: Record<string, unknown>, pool?: VoicePool): VoiceRequest {
   if (value.model !== undefined && value.model !== 'default') throw new Error('Only the configured default model is loaded');
-  if (value.voice !== undefined && value.voice !== 'default') throw new Error('Only the configured default voice is loaded');
   if (value.response_format !== undefined && value.response_format !== 'pcm') throw new Error('response_format must be pcm (mono S16LE)');
   if (value.stream === false) throw new Error('This endpoint requires streaming PCM');
   if (value.speed !== undefined && value.speed !== 1) throw new Error('speed must be 1');
-  const text = value.input ?? value.text;
-  if (typeof text !== 'string') throw new Error('input or text must be a string');
+  const input: Record<string, unknown> = {};
+  for (const key of ['text', 'emotion', 'pauseMs', 'segments']) {
+    if (value[key] !== undefined) input[key] = value[key];
+  }
+  if (value.input !== undefined) input.text = value.input ?? value.text ?? null;
+  validateSpeechInput(input);
   const generation = value.generation;
   if (generation !== undefined && (!generation || typeof generation !== 'object' || Array.isArray(generation))) throw new Error('generation must be an object');
   const params = (generation ?? value) as Record<string, unknown>;
-  const request: Request = { text, streaming: true };
+  const request: VoiceRequest = { ...input, streaming: true };
+  if (value.voice !== undefined && value.voice !== 'default') {
+    if (!pool) throw new Error('Only the configured default voice is loaded');
+    if (typeof value.voice !== 'string') throw new InvalidSpeechInput('voice must be a configured name');
+    request.voice = value.voice;
+  }
   if (value.language !== undefined) {
     if (typeof value.language !== 'string') throw new Error('language must be a string');
     request.language = value.language;
@@ -114,6 +124,7 @@ function safeNumber(value: unknown): number | null {
 
 /** The caller owns Session/SupervisedSession lifecycle. close() stops HTTP and cancels active/queued requests. */
 export async function createLocalServer(session: Session | SupervisedSession | SessionLike, options: LocalServerOptions = {}) {
+  const pool = session instanceof VoicePool ? session : undefined;
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? 9879;
   const busyPolicy: BusyPolicy = options.busyPolicy ?? 'reject';
@@ -219,6 +230,7 @@ export async function createLocalServer(session: Session | SupervisedSession | S
           busyPolicy,
           requestId: active?.id ?? null,
           model: 'default',
+          ...(pool && { defaultVoice: pool.defaultVoice, loadedVoices: pool.loadedVoices }),
           queueDepth: waitQueue.length,
           queueCapacity,
           uptimeSeconds,
@@ -280,13 +292,14 @@ export async function createLocalServer(session: Session | SupervisedSession | S
         json(response, 503, { error: 'Service closing' });
         return;
       }
-      if (busyPolicy === 'reject' && (active || slotReserved)) {
+      if (!pool && busyPolicy === 'reject' && (active || slotReserved)) {
         json(response, 409, { error: 'Model busy; no requests are queued' });
         return;
       }
 
       const value = await body(request);
-      const input = speech(value);
+      const input = speech(value, pool);
+      pool?.validateInput(input);
       const id = value.request_id ?? randomUUID();
       if (typeof id !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(id)) throw new Error('Invalid request_id');
 
@@ -318,7 +331,8 @@ export async function createLocalServer(session: Session | SupervisedSession | S
           slotReserved = true;
         }
       } else {
-        // busyPolicy === 'preempt'
+        // Reject an unbound emotion before it can cancel a valid stream.
+        if (!pool) session.validateInput?.(input);
         const myGen = ++preemptGeneration;
         while (active || slotReserved) {
           const current = active;
@@ -349,6 +363,10 @@ export async function createLocalServer(session: Session | SupervisedSession | S
       } catch (err) {
         resolveDone();
         releaseSlot();
+        if (err instanceof InvalidSpeechInput) {
+          json(response, 400, { error: err.message, request_id: id });
+          return;
+        }
         const cancelled = (err as Error).name === 'AbortError';
         if (cancelled) cancelledCount++;
         else failedCount++;
@@ -415,8 +433,8 @@ export async function createLocalServer(session: Session | SupervisedSession | S
         resolveDone();
         releaseSlot();
       }
-    })().catch(() => {
-      if (!response.headersSent) json(response, 400, { error: 'Invalid request' });
+    })().catch(error => {
+      if (!response.headersSent) json(response, 400, { error: error instanceof InvalidSpeechInput ? error.message : 'Invalid request' });
       else response.destroy();
     });
   });

@@ -5,7 +5,10 @@ import { createServer as createNetServer, createConnection, type Server as NetSe
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
+import { libraryPath, manageVoices, playWav, renderViaServer, synthesisRequest } from './voice-cli.js';
+import { validateSpeechInput } from './request.js';
 import { pythonEnvironment } from './config.js';
 import {
   Session,
@@ -15,12 +18,24 @@ import {
   doctor,
   loadConfig,
   fingerprint,
-  type Request,
+  VoicePool,
+  VoiceLibrary,
   type BusyPolicy,
   type SessionLike,
 } from './index.js';
 
 const help = `SovitsKit (Windows x64)
+  voices list | show NAME | remove NAME
+  voices add NAME --config FILE [--prepare-config FILE]
+  voices add-emotion NAME LABEL --ref DIRECTORY
+  voices add-emotion NAME LABEL --audio WAV --text TRANSCRIPT [--prepare-config FILE]
+  voices remove-emotion NAME LABEL
+  voices preview NAME [--emotion LABEL] [--text TEXT] [--out WAV] [--play]
+  synth --voice NAME (--text TEXT | --request FILE) --out WAV [--play]
+        [--emotion LABEL] [--pause-ms N] [--server http://127.0.0.1:9879]
+  serve --voices [--voice DEFAULT] [--keep NAME,NAME] [--voice-idle-ms 300000]
+  Library: --library DIR or SOVITSKIT_VOICES_DIR, default %LOCALAPPDATA%/SovitsKit/voices.
+  Preview plays unless --out is given. Removing a name preserves its model and recordings.
   init                          create ignored local config; never overwrite
   doctor [--config file]         check configured local assets (no model load)
   prepare-trt-speaker --out PLAN --config file  export/validate a private speaker engine
@@ -209,9 +224,11 @@ async function startControlPipe(pipe: string, token: string, onStop: () => Promi
   return server;
 }
 
-const BOOLEAN_FLAGS = new Set(['--stream', '--check-cancel', '--supervised', '--warmup']);
+const BOOLEAN_FLAGS = new Set(['--stream', '--check-cancel', '--supervised', '--warmup', '--play', '--voices']);
 const ALLOWED_FLAGS = new Set([
   '--config', '--text', '--out', '--stream', '--runs', '--seed', '--top-k', '--top-p', '--temperature',
+  '--voice', '--voices', '--library', '--emotion', '--pause-ms', '--request', '--play',
+  '--server', '--keep', '--voice-idle-ms', '--prepare-config', '--ref', '--audio',
   '--language', '--check-cancel', '--host', '--port',
   '--supervised', '--warmup', '--busy-policy', '--queue-capacity', '--idle-timeout-ms',
   '--log-file', '--control-file', '--from-onnx', '--ref-out',
@@ -219,7 +236,10 @@ const ALLOWED_FLAGS = new Set([
 
 async function main() {
   const args = process.argv.slice(2);
-  const command = args.shift();
+  let command = args.shift();
+  const action = command === 'voices' ? args.shift() ?? 'list' : undefined;
+  const positional: string[] = [];
+  if (action) while (args.length && !args[0]!.startsWith('--')) positional.push(args.shift()!);
   const flags = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
     const k = args[i]!;
@@ -234,6 +254,35 @@ async function main() {
   }
   for (const k of flags.keys()) if (!ALLOWED_FLAGS.has(k)) throw new Error(`Unknown option ${k}`);
   if (!command || command === 'help' || command === '--help') { console.log(help); return; }
+  if (action === '--help' || action === 'help') { console.log(help); return; }
+  if (action && action !== 'preview') {
+    console.log(JSON.stringify(await manageVoices(action,positional,flags),null,2));
+    return;
+  }
+  const temporaryPreview = action === 'preview' && !flags.has('--out');
+  if (action === 'preview') {
+    if (positional.length !== 1 || flags.has('--voice')) throw new Error('Usage: voices preview NAME [--emotion LABEL] [--out WAV]');
+    command = 'synth';
+    flags.set('--voice',positional[0]!);
+    if (!flags.has('--text') && !flags.has('--request')) flags.set('--text','你好，很高兴见到你。');
+    if (!flags.has('--out')) {
+      flags.set('--out',resolve(tmpdir(),'sovitskit-preview-'+randomBytes(8).toString('hex')+'.wav'));
+      flags.set('--play','true');
+    }
+  }
+  const playOutput = async (out:string) => {
+    if (!flags.has('--play')) return;
+    try { await playWav(out); }
+    finally { if (temporaryPreview) await unlink(out); }
+  };
+  const voice = flags.get('--voice');
+  const library = new VoiceLibrary(libraryPath(flags));
+  if (flags.has('--config') && (voice || flags.has('--voices') || flags.has('--server'))) throw new Error('Choose either --config or a library / server');
+  if (flags.has('--voices') && command !== 'serve') throw new Error('--voices is for serve');
+  if ((flags.has('--keep') || flags.has('--voice-idle-ms')) && !flags.has('--voices')) throw new Error('Use serve --voices to configure resident voices');
+  if ((flags.has('--server') || flags.has('--play')) && command !== 'synth') throw new Error('--server and --play require synth or voices preview');
+  if (voice && !['doctor','serve','synth','bench'].includes(command)) throw new Error('--voice requires doctor, serve, synth or bench');
+  const selectedConfig = () => voice ? library.get(voice) : loadConfig(flags.get('--config') ?? 'sovitskit.local.json');
   if (command === 'init') { console.log(await init(process.cwd())); return; }
   if (command === 'serve-stop') {
     const controlFile = flags.get('--control-file');
@@ -263,7 +312,10 @@ async function main() {
     const idleTimeoutMs = idleTimeoutRaw !== undefined ? Number(idleTimeoutRaw) : 60000;
     if (!Number.isInteger(idleTimeoutMs) || idleTimeoutMs < 100) throw new Error('Invalid --idle-timeout-ms');
 
-    const c = await loadConfig(flags.get('--config') ?? 'sovitskit.local.json');
+    const configs = flags.has('--voices') ? await library.all() : undefined;
+    const defaultVoice = voice ?? configs?.keys().next().value;
+    const c = configs ? configs.get(defaultVoice ?? '') : await selectedConfig();
+    if (!c) throw new Error('No matching default voice. Check voices list and --voice NAME');
     if (process.platform !== 'win32') throw new Error('SovitsKit requires Windows');
     const supervised = flags.has('--supervised');
     const warmup = flags.has('--warmup');
@@ -303,7 +355,13 @@ async function main() {
       }
       logger.log('info', 'service.starting', { supervised, warmup, busyPolicy, queueCapacity, idleTimeoutMs, device: c.device, acceleration: c.acceleration ?? 'none' });
 
-      if (supervised) {
+      if (configs) {
+        session = await VoicePool.start(configs, {
+          defaultVoice, supervised, warmup,
+          keep: flags.get('--keep')?.split(',').map(name=>name.trim()),
+          idleMs: Number(flags.get('--voice-idle-ms') ?? 300000),
+        });
+      } else if (supervised) {
         session = await SupervisedSession.start(c, {
           warmupOnStart: warmup,
           onEvent: ev => logger.log(ev.type === 'failed' ? 'error' : ev.type === 'recovering' ? 'warn' : 'info', `supervisor.${ev.type}`, { status: ev.status, restartCount: ev.restartCount, reason: ev.reason ?? null }),
@@ -325,6 +383,7 @@ async function main() {
       }
       const announcement = {
         url: service.url,
+        ...(configs ? {defaultVoice,voices:[...configs.keys()]} : {}),
         model: 'default',
         stream: 'POST /v1/audio/speech',
         cancel: 'POST /v1/audio/cancel',
@@ -359,7 +418,15 @@ async function main() {
     return;
   }
 
-  const c = await loadConfig(flags.get('--config') ?? 'sovitskit.local.json');
+  if (flags.has('--server')) {
+    const out = flags.get('--out');
+    if (!out) throw new Error('--out is required');
+    const result = await renderViaServer(flags.get('--server')!,voice,await synthesisRequest(flags),out);
+    if (!temporaryPreview) console.log(JSON.stringify(result));
+    await playOutput(out);
+    return;
+  }
+  const c = await selectedConfig();
   if (command.startsWith('prepare-trt-')) {
     if (c.device !== 'cuda' || !flags.get('--out')) throw new Error(`${command} requires device=cuda and --out`);
     const missing = (await doctor({ ...c, acceleration: 'none' })).filter(p => !p.exists);
@@ -448,8 +515,15 @@ async function main() {
   }
 
   if (process.platform !== 'win32') throw new Error('SovitsKit requires Windows');
-  const text = flags.get('--text'); const out = flags.get('--out'); if (!text || !out) throw new Error('--text and --out are required');
-  const request: Request = { text, language: flags.get('--language') ?? 'zh', streaming: flags.has('--stream'), seed: Number(flags.get('--seed') ?? 9001), topK: Number(flags.get('--top-k') ?? 5), topP: Number(flags.get('--top-p') ?? 0.8), temperature: Number(flags.get('--temperature') ?? 0.7) };
+  const out = flags.get('--out');
+  if (!out) throw new Error('--out is required');
+  if (voice && !flags.has('--request') && c.acceleration === 'ggml-ov-native') flags.set('--stream','true');
+  const request = await synthesisRequest(flags);
+  validateSpeechInput(request,c);
+  if (command === 'synth') {
+    const exists = await stat(out).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (exists) throw new Error('Output already exists. Choose a new --out path.');
+  }
   if (request.streaming && c.acceleration === 'cuda-graph') throw new Error('CUDA Graph is non-stream only; select acceleration=none for --stream');
   const runs = command === 'bench' ? Number(flags.get('--runs') ?? 3) : 1; if (!Number.isInteger(runs) || runs < 1 || runs > 201) throw new Error('--runs must be 1..201');
   const start = performance.now(); const session = await (command === 'synth' ? Session.start(c).catch(privateRuntimeError) : Session.start(c)); const startupMs = performance.now() - start;
@@ -458,13 +532,14 @@ async function main() {
       const m = await session.synthesize(request, out).catch(privateRuntimeError);
       const { device, igpuDevice, packages, accelerationRequested, trtModules, ggmlModules, ovModules, torchModules, zeroTorch, ovBertPrecision, pipelineOverlap } = session.runtimeInfo;
       const { chunks, pcmBytes, sampleRate, audioSeconds, requestToFirstPcmMs, totalMs, accelerationUsed } = m;
-      console.log(JSON.stringify({
+      if (!temporaryPreview) console.log(JSON.stringify({
         schemaVersion: 1,
-        startupMs,
+        startupMs, output:resolve(out), voice,
         runtime: { device, ...(igpuDevice ? { igpuDevice } : {}), ...(typeof zeroTorch === 'boolean' ? { zeroTorch } : {}), ...(ovBertPrecision ? { ovBertPrecision } : {}), ...(typeof pipelineOverlap === 'boolean' ? { pipelineOverlap } : {}), packages, accelerationRequested, trtModules, ...(ggmlModules ? { ggmlModules } : {}), ...(ovModules ? { ovModules } : {}), torchModules },
         results: [{ chunks, pcmBytes, sampleRate, audioSeconds, requestToFirstPcmMs, totalMs, accelerationUsed,
           fallbackReason: m.fallbackReason ? 'Backend fallback' : null, processStartToFirstPcmMs: startupMs + requestToFirstPcmMs }],
       }, null, 2));
+      await playOutput(out);
       return;
     }
     await writeFile(`${out}.start.json`, JSON.stringify({ runtime: session.runtimeInfo }, null, 2) + '\n', { flag: 'wx' });

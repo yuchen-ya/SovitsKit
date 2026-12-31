@@ -50,3 +50,10 @@ jobs:
             python -B -m unittest discover -s test -p $testFile -v
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+      - name: Test native segments and PCM delivery
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: numpy==1.26.4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s test -p igpu_segments_test.py -v

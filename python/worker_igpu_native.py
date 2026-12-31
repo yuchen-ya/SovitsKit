@@ -16,6 +16,7 @@ import time
 import traceback
 
 protocol = sys.stdout
+DEFAULT_PAUSE_MS = 300
 
 
 class RequestCancelled(BaseException):
@@ -55,6 +56,55 @@ def resolve_gpt_prefill_device(config):
     return pref
 
 
+def prepare_sentences(req, frontend, lang, default_ref, emotion_refs):
+    """Keep explicit boundaries while allowing cut5 within each segment."""
+    if "segments" in req:
+        if any(key in req for key in ("text", "emotion", "pauseMs")):
+            raise ValueError("segments cannot be combined with text, emotion or pauseMs")
+        segments = req["segments"]
+        if not isinstance(segments, list) or not 1 <= len(segments) <= 128:
+            raise ValueError("Expected 1 to 128 segments")
+    else:
+        segments = [req]
+
+    sentences = []
+    for segment in segments:
+        ref = default_ref
+        if "emotion" in segment:
+            label = segment["emotion"]
+            if not isinstance(label, str) or label not in emotion_refs:
+                raise ValueError("Unknown emotion reference")
+            ref = emotion_refs[label]
+        pause_ms = segment.get("pauseMs", DEFAULT_PAUSE_MS)
+        if type(pause_ms) is not int or not 0 <= pause_ms <= 10000:
+            raise ValueError("pauseMs must be an integer between 0 and 10000")
+        clauses = frontend.pre_seg_text(segment["text"], language=lang, text_split_method="cut5")
+        for index, text in enumerate(clauses):
+            interval_ms = pause_ms if index == len(clauses) - 1 else DEFAULT_PAUSE_MS
+            sentences.append((text, ref, interval_ms))
+    return sentences
+
+
+def trim_quiet_lead(pcm, sample_rate):
+    """Remove at most 100 ms of near-silence before the first detected signal."""
+    import numpy as np
+
+    # Preserve 30 ms before even a weak consonant. Any one gate ends the
+    # quiet interval. With no clear onset in the first 250 ms leave it intact.
+    width = sample_rate // 200  # 5 ms
+    count = min(50, pcm.size // width)
+    frames = pcm[:count * width].astype(np.float32).reshape(count, width)
+    active = np.flatnonzero(
+        (np.max(np.abs(frames), axis=1) >= 32)
+        | (np.mean(frames ** 2, axis=1) >= 100)
+        | (np.mean(np.diff(frames, axis=1) ** 2, axis=1) >= 144)
+    )
+    if not active.size:
+        return pcm
+    skip = min(20, max(0, int(active[0]) - 6))
+    return pcm[skip * width:]
+
+
 def synthesize_sentence_streaming(
     *,
     ar_runner,
@@ -73,11 +123,12 @@ def synthesize_sentence_streaming(
     pipeline_overlap=True,
     overlap_length=2,
     min_chunk_length=16,
-    fragment_interval=0.3,
+    fragment_interval=DEFAULT_PAUSE_MS / 1000,
     check_cancel=None,
     profile=None,
     prefill_fn=None,
     defer_overlap_after_first_chunk=False,
+    fast_first_clause=False,
 ):
     """Stream mono PCM16 chunks for a single sentence with optional iGPU/CPU pipeline overlap.
 
@@ -95,6 +146,7 @@ def synthesize_sentence_streaming(
     upsample_rate = int(sovits.upsample_rate)
     overlap_size = int(math.ceil(overlap_length * upsample_rate))
     output_sr = int(sovits.sampling_rate)
+    pause_samples = round(output_sr * fragment_interval)
     prefill_kw = {"prefill_fn": prefill_fn} if prefill_fn is not None else {}
 
     if not streaming:
@@ -133,13 +185,13 @@ def synthesize_sentence_streaming(
         )
         prof["sovitsMs"] = prof.get("sovitsMs", 0.0) + (time.perf_counter() - t_s0) * 1000.0
         pcm = sovits.audio_to_pcm16(audio)
-        if fragment_interval > 0:
-            pad = np.zeros(int(output_sr * fragment_interval), dtype=np.int16)
+        if pause_samples > 0:
+            pad = np.zeros(pause_samples, dtype=np.int16)
             pcm = np.concatenate([pcm, pad], axis=0)
         yield output_sr, pcm
         return
 
-    def _ar_stream_iter():
+    def _ar_stream_iter(cancel):
         return ar_runner.generate_streaming(
             all_phones,
             all_bert,
@@ -148,10 +200,11 @@ def synthesize_sentence_streaming(
             top_k=top_k,
             top_p=top_p,
             temperature=temperature,
-            chunk_length=min_chunk_length,
+            chunk_length=21 if fast_first_clause else min_chunk_length,
+            fixed_length_chunk=fast_first_clause,
             chunk_split_threshold=0.0,
             streaming=True,
-            check_cancel=cancel_fn,
+            check_cancel=cancel,
             **prefill_kw,
         )
 
@@ -184,20 +237,7 @@ def synthesize_sentence_streaming(
             t_p0 = time.perf_counter()
             emitted_chunks = 0
             try:
-                for semantic_chunk, is_final in ar_runner.generate_streaming(
-                    all_phones,
-                    all_bert,
-                    prompt_semantic,
-                    seed=seed,
-                    top_k=top_k,
-                    top_p=top_p,
-                    temperature=temperature,
-                    chunk_length=min_chunk_length,
-                    chunk_split_threshold=0.0,
-                    streaming=True,
-                    check_cancel=_producer_cancel,
-                    **prefill_kw,
-                ):
+                for semantic_chunk, is_final in _ar_stream_iter(_producer_cancel):
                     _put_safe((semantic_chunk, is_final))
                     emitted_chunks += 1
                     if emitted_chunks == 1 and not is_final and not first_chunk_released.is_set():
@@ -211,15 +251,13 @@ def synthesize_sentence_streaming(
             finally:
                 prof["gptPrefillMs"] = prof.get("gptPrefillMs", 0.0) + float(getattr(ar_runner, "last_prefill_ms", 0.0))
                 prof["gptArMs"] = prof.get("gptArMs", 0.0) + (time.perf_counter() - t_p0) * 1000.0
-                while True:
+                # A busy decoder may leave the queue full. Never evict speech to signal EOF.
+                while not stop_producer.is_set():
                     try:
                         chunk_q.put(sentinel, timeout=0.05)
                         break
                     except queue.Full:
-                        try:
-                            chunk_q.get_nowait()
-                        except queue.Empty:
-                            pass
+                        continue
 
         prod_thread = threading.Thread(target=_producer, daemon=True, name="sovitskit-igpu-ar")
         prod_thread.start()
@@ -256,7 +294,7 @@ def synthesize_sentence_streaming(
         def _seq_iter():
             t_p0 = time.perf_counter()
             try:
-                for item in _ar_stream_iter():
+                for item in _ar_stream_iter(cancel_fn):
                     yield item
             finally:
                 prof["gptPrefillMs"] = prof.get("gptPrefillMs", 0.0) + float(getattr(ar_runner, "last_prefill_ms", 0.0))
@@ -321,12 +359,14 @@ def synthesize_sentence_streaming(
         last_latent = latent
         last_audio_chunk = audio_chunk
         pcm_chunk = sovits.audio_to_pcm16(audio_out)
+        if fast_first_clause and len(previous_tokens) == 1:
+            pcm_chunk = trim_quiet_lead(pcm_chunk, output_sr)
         if first_chunk_released is not None and not first_chunk_released.is_set():
             first_chunk_released.set()
         yield output_sr, pcm_chunk
 
-    if fragment_interval > 0:
-        yield output_sr, np.zeros(int(output_sr * fragment_interval), dtype=np.int16)
+    if pause_samples > 0:
+        yield output_sr, np.zeros(pause_samples, dtype=np.int16)
 
 
 def main():
@@ -368,7 +408,11 @@ def main():
             core.set_property({"CACHE_DIR": str(cache_dir)})
 
         t_ref = time.perf_counter()
-        ref = load_reference_native(config["referenceNativePath"])
+        default_ref = load_reference_native(config["referenceNativePath"])
+        emotion_refs = {
+            label: load_reference_native(path)
+            for label, path in config.get("emotionReferences", {}).items()
+        }
         ref_load_ms = (time.perf_counter() - t_ref) * 1000.0
 
         t_fe = time.perf_counter()
@@ -510,7 +554,6 @@ def main():
             with contextlib.redirect_stdout(sys.stderr):
                 try:
                     check_cancel()
-                    text = req["text"]
                     lang = req.get("language", "zh")
                     streaming = bool(req.get("streaming", False))
                     seed = int(req.get("seed", 9001))
@@ -519,7 +562,7 @@ def main():
                     temperature = float(req.get("temperature", 0.7))
 
                     t_seg = time.perf_counter()
-                    sentences = frontend.pre_seg_text(text, language=lang, text_split_method="cut5")
+                    sentences = prepare_sentences(req, frontend, lang, default_ref, emotion_refs)
                     profile["frontendMs"] += (time.perf_counter() - t_seg) * 1000.0
 
                     if not sentences:
@@ -530,7 +573,7 @@ def main():
                             data=base64.b64encode(np.zeros(int(sovits.sampling_rate), dtype="<i2").tobytes()).decode("ascii"),
                         )
                     else:
-                        for idx, sent in enumerate(sentences):
+                        for idx, (sent, ref, pause_ms) in enumerate(sentences):
                             check_cancel()
                             sent_prefill_fn = ov_prefill
                             if idx == 0:
@@ -538,10 +581,11 @@ def main():
                                 # Launch prefetch AFTER clause 0 completes (and after CPU prefill when using hybrid prefill)
                                 # so background G2PW/BERT never contends with clause 0's TTFA critical path.
                                 if pipeline_overlap and len(sentences) > 1:
+                                    rest = [text for text, _, _ in sentences[1:]]
                                     if ov_prefill is None:
-                                        frontend.prefetch_texts(sentences[1:], language=lang)
+                                        frontend.prefetch_texts(rest, language=lang)
                                     else:
-                                        def _deferred_prefetch_prefill(xy_pos, xy_mask, _pf=ov_prefill, _rest=sentences[1:], _lang=lang):
+                                        def _deferred_prefetch_prefill(xy_pos, xy_mask, _pf=ov_prefill, _rest=rest, _lang=lang):
                                             res = _pf(xy_pos, xy_mask)
                                             frontend.prefetch_texts(_rest, language=_lang)
                                             return res
@@ -572,9 +616,11 @@ def main():
                                 temperature=temperature,
                                 streaming=streaming,
                                 pipeline_overlap=pipeline_overlap,
+                                fragment_interval=pause_ms / 1000,
                                 check_cancel=check_cancel,
                                 profile=profile,
                                 prefill_fn=sent_prefill_fn,
+                                fast_first_clause=(idx == 0 and streaming and config.get("fastFirstClause", False)),
                                 defer_overlap_after_first_chunk=(idx == 0 and streaming and pipeline_overlap),
                             ):
                                 check_cancel()

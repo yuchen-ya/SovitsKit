@@ -456,6 +456,10 @@ test('HTTP busyPolicy=preempt cancels active synthesis cleanly and starts incomi
     const chunk1 = await reader.read();
     assert.equal(chunk1.value.length, 2);
 
+    const invalid = await postJson(service.url, '/v1/audio/speech', { input: 'bad', emotion: 'unbound' });
+    assert.equal(invalid.status, 400);
+    assert.equal(cancels, 0);
+
     // Incoming preempting request immediately cancels slow-first and returns its own PCM!
     const second = await postJson(service.url, '/v1/audio/speech', { input: 'urgent-second', request_id: 'new' });
     assert.equal(second.status, 200);

@@ -29,6 +29,7 @@ export interface Config {
   trtSpeakerEngine?: string;
   ggmlGptDirectory?: string;
   ggmlBinDirectory?: string;
+  ggmlDevice?: 'igpu' | 'cpu';
   ovSovitsDirectory?: string;
   ovSovitsDevice?: 'cpu' | 'gpu';
   ovSovitsPrecision?: 'f32' | 'bf16';
@@ -38,6 +39,8 @@ export interface Config {
   ovThreads?: number;
   gptPrefillDevice?: 'igpu' | 'cpu';
   referenceNativePath?: string;
+  emotionReferences?: Record<string, string>;
+  fastFirstClause?: boolean;
   pipelineOverlap?: boolean;
   cacheSpeaker?: boolean;
   referenceFeaturesDirectory?: string;
@@ -61,7 +64,8 @@ export function validateConfig(x: unknown): asserts x is Config {
   if (!record(x) || x.schemaVersion !== 1 || x.backend !== 'python') throw new Error('Expected schemaVersion=1 and backend=python; full native TensorRT backend is not implemented.');
   if (x.device !== 'cpu' && x.device !== 'cuda' && x.device !== 'igpu') throw new Error('device must be cpu, cuda, or igpu');
   if(x.cacheSpeaker!==undefined && typeof x.cacheSpeaker!=='boolean') throw new Error('cacheSpeaker must be boolean');
-  for(const k of ['retainCudaCache','trtCudaGraph','pipelineOverlap']) if(x[k]!==undefined && typeof x[k]!=='boolean') throw new Error(`${k} must be boolean`);
+  for(const k of ['retainCudaCache','trtCudaGraph','pipelineOverlap','fastFirstClause']) if(x[k]!==undefined && typeof x[k]!=='boolean') throw new Error(`${k} must be boolean`);
+  if (x.ggmlDevice !== undefined && x.ggmlDevice !== 'igpu' && x.ggmlDevice !== 'cpu') throw new Error('ggmlDevice must be igpu or cpu');
   if (x.acceleration !== undefined && !ALL_ACCELERATIONS.has(String(x.acceleration))) throw new Error('Unknown acceleration mode');
   if (x.acceleration && CUDA_ACCELERATIONS.has(String(x.acceleration)) && x.device !== 'cuda') throw new Error(`${x.acceleration} requires device=cuda`);
   if((x.acceleration==='trt-gpt' || x.acceleration==='trt-gpt-sovits') && (typeof x.trtGptDirectory!=='string' || !isAbsolute(x.trtGptDirectory))) throw new Error('GPT TRT requires an absolute resolved trtGptDirectory path');
@@ -82,6 +86,14 @@ export function validateConfig(x: unknown): asserts x is Config {
   if (x.acceleration === 'ov-cpu') {
     if (x.device !== 'cpu' && x.device !== 'igpu') throw new Error('ov-cpu requires device=cpu or device=igpu');
     if (typeof x.ovSovitsDirectory !== 'string' || !isAbsolute(x.ovSovitsDirectory)) throw new Error('ov-cpu requires an absolute resolved ovSovitsDirectory path');
+  }
+  if (x.emotionReferences !== undefined) {
+    if (x.acceleration !== 'ggml-ov-native') throw new Error('emotionReferences requires acceleration=ggml-ov-native');
+    if (!record(x.emotionReferences)) throw new Error('emotionReferences must map labels to native reference paths');
+    for (const [label, path] of Object.entries(x.emotionReferences)) {
+      if (!label || label.trim() !== label || /[\\/]/.test(label)) throw new Error('Invalid emotionReferences label');
+      if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('emotionReferences values must be absolute resolved paths');
+    }
   }
   for (const key of ['ggmlGptDirectory', 'ggmlBinDirectory', 'ovSovitsDirectory', 'ovCacheDirectory', 'ovFrontendDirectory', 'referenceNativePath']) {
     if (x[key] !== undefined && (typeof x[key] !== 'string' || !isAbsolute(x[key] as string))) {
@@ -140,6 +152,11 @@ export async function loadConfig(path: string): Promise<Config> {
     }
     if(record(c.models)) for(const key of ['gpt','sovits','bert','hubert']) if(typeof c.models[key] === 'string') c.models[key]=resolve(base,c.models[key]);
     if(record(c.reference) && typeof c.reference.audio === 'string') c.reference.audio=resolve(base,c.reference.audio);
+    if (record(c.emotionReferences)) {
+      for (const [label, path] of Object.entries(c.emotionReferences)) {
+        if (typeof path === 'string' && path.trim()) c.emotionReferences[label] = resolve(base, path);
+      }
+    }
   }
   validateConfig(c); return c;
 }
@@ -164,15 +181,22 @@ export async function doctor(c: Config) {
         entries[`ov-frontend/${name}`] = resolve(c.ovFrontendDirectory, name);
       }
     }
-    if (c.referenceNativePath) {
-      const refStat = await stat(c.referenceNativePath).catch(() => null);
-      const isDir = refStat ? refStat.isDirectory() : !c.referenceNativePath.toLowerCase().endsWith('.npz');
+    async function checkReference(name: string, path: string) {
+      const refStat = await stat(path).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      const isDir = refStat ? refStat.isDirectory() : !path.toLowerCase().endsWith('.npz');
       if (isDir) {
-        entries['reference-native/manifest.json'] = resolve(c.referenceNativePath, 'manifest.json');
-        entries['reference-native/reference_native.npz'] = resolve(c.referenceNativePath, 'reference_native.npz');
+        entries[`${name}/manifest.json`] = resolve(path, 'manifest.json');
+        entries[`${name}/reference_native.npz`] = resolve(path, 'reference_native.npz');
       } else {
-        entries['reference-native'] = c.referenceNativePath;
+        entries[name] = path;
       }
+    }
+    if (c.referenceNativePath) await checkReference('reference-native', c.referenceNativePath);
+    for (const [label, path] of Object.entries(c.emotionReferences ?? {})) {
+      await checkReference(`emotionReferences/${label}`, path);
     }
     if (c.ggmlBinDirectory) {
       for (const name of ['sovitskit_ggml_gpt.dll', 'ggml-vulkan.dll']) {

@@ -1,5 +1,6 @@
 // MIT. Resident lifecycle supervisor with startup warmup and automatic crash recovery.
 import type { Config } from './config.js';
+import { validateSpeechInput } from './request.js';
 import type { SynthesisStream } from './pcm-stream.js';
 import { Session, SynthesisCancelledError, type Request, type Metrics } from './index.js';
 
@@ -17,6 +18,7 @@ export interface SupervisorHealthInfo {
 
 export interface SessionLike {
   readonly status: string;
+  validateInput?(request: Request): void;
   runtimeInfo: Record<string, unknown>;
   synthesizeStream(request: Request, options?: { signal?: AbortSignal }): SynthesisStream;
   synthesize(request: Request, output: string): Promise<Metrics>;
@@ -292,6 +294,10 @@ export class SupervisedSession implements SessionLike {
       throw new Error('Runtime unavailable');
     }
     return s;
+  }
+
+  validateInput(request: Request): void {
+    validateSpeechInput(request, this.config);
   }
 
   synthesizeStream(request: Request, options: { signal?: AbortSignal } = {}): SynthesisStream {

@@ -7,6 +7,8 @@ import { constants } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { validateConfig, doctor, pythonEnvironment, type Config } from './config.js';
 import { wavHeader } from './wav.js';
+import { validateSpeechInput, type Request } from './request.js';
+export type { Request, SpeechSegment } from './request.js';
 import { pcmStream, type SynthesisStream } from './pcm-stream.js';
 export type { PcmChunk, SynthesisStream } from './pcm-stream.js';
 export { loadConfig, doctor, init, UPSTREAM_COMMIT, type Config, type AccelerationMode } from './config.js';
@@ -20,9 +22,11 @@ export {
   type SupervisorEvent,
   type SessionLike,
 } from './supervisor.js';
+export { VoicePool, type VoicePoolOptions, type VoiceRequest } from './voice-pool.js';
+export { VoiceLibrary } from './voices.js';
+export { exportVoiceReference } from './voice-export.js';
 export { fingerprint } from './provenance.js';
 
-export interface Request { text: string; language?: string; seed?: number; topK?: number; topP?: number; temperature?: number; streaming?: boolean }
 export interface Metrics { kind: 'real'; backend: 'python'; device: string; accelerationRequested: string; accelerationUsed: string; accelerationSetupMs: number; accelerationCalls: number; trtSpeakerCalls: number; trtSpeakerFallbackCalls: number; fallbackReason: string | null; loadMs: number; requestToFirstPcmMs: number; totalMs: number; pcmBytes: number; sampleRate: number; audioSeconds: number; rtf: number; chunks: number; speakerEmbeddingCalls: number; speakerEmbeddingMs: number; torchPeakAllocatedBytes: number | null; torchAllocatedDeltaBytes: number | null }
 type Event = { event: string; [key: string]: unknown };
 export interface ReferenceFeaturesMetrics { status:string;identityMs:number;buildMs:number;loadMs:number;reason:string|null }
@@ -141,11 +145,14 @@ export class Session {
     s.child.stdin.write(JSON.stringify(config) + '\n');
     try { const e = await s.next(); if (e.event !== 'ready') throw new Error('Runtime did not initialize'); s.loadMs = Number(e.loadMs); s.runtimeInfo = e; return s; } catch(e) { await s.close(); throw e; }
   }
+  validateInput(request: Request): void {
+    validateSpeechInput(request, this.config);
+  }
   private reserve(request: Request) {
     if (this.busy) throw new Error('Session is busy; use sequential requests');
     if (this.closed || this.failure) throw this.failure ?? new Error('Session closed');
     if (request.streaming && this.config.acceleration === 'cuda-graph') throw new Error('Upstream CUDA Graph is non-stream only; use acceleration=none for streaming');
-    if (!request.text?.trim()) throw new Error('text must not be empty');
+    this.validateInput(request);
     if (request.seed !== undefined && (!Number.isInteger(request.seed) || request.seed < 0 || request.seed > 0xffffffff)) throw new Error('seed must be uint32');
     if (request.topK !== undefined && (!Number.isInteger(request.topK) || request.topK < 1)) throw new Error('topK must be a positive integer');
     if (request.topP !== undefined && !(request.topP > 0 && request.topP <= 1)) throw new Error('topP must be in (0,1]');
