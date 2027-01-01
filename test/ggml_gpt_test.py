@@ -402,6 +402,49 @@ class GgmlGptManifestAndContractTest(unittest.TestCase):
             self.assertTrue(mock_eng.closed)
             tr.close()
 
+    def test_q8_cpu_prefill_can_resume_native_decode_without_onnx(self):
+        engine_dll, bin_dir = resolve_ggml_paths()
+        if engine_dll is None or bin_dir is None:
+            self.skipTest("GGML runtime not installed")
+        try:
+            import numpy as np
+            import openvino
+        except ImportError:
+            self.skipTest("OpenVINO and NumPy required for shared-weight prefill")
+        from quantize_ggml_gpt import convert_weights
+        from ov_gpt_prefill import OvGptPrefill
+
+        dims, _, layers = _make_synthetic_model()
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            original = directory / "original.ggsv"
+            packed = directory / WEIGHTS_FILENAME
+            write_ggsv_from_layer_arrays(original, layers, dims)
+            convert_weights(original, packed, dims, bin_dir)
+            self.assertLess(packed.stat().st_size, original.stat().st_size)
+            manifest = dict(graphVersion=GRAPH_VERSION, formatVersion=2, validated=True,
+                            dims=dims, weightsSha256=ggml_gpt.sha256(packed))
+            (directory / MANIFEST_FILENAME).write_text(json.dumps(manifest), encoding="utf-8")
+            prefill = OvGptPrefill(directory, {"ovGptPrefillPrecision": "f32"})
+            engine = GgmlEngine(packed, ggml_bin_dir=bin_dir, engine_dll=engine_dll, device_pref="cpu")
+            try:
+                rng = np.random.default_rng(42)
+                for length in (6, 11):
+                    x = rng.standard_normal((length + 1, dims["hiddenDim"]), dtype=np.float32)
+                    mask = np.triu(np.ones((length, length), dtype=bool), 1)
+                    mask[:3, :3] = False
+                    expected = engine.prefill_last_numpy(x[:-1], mask)
+                    next_step = engine.step_numpy(x[-1])
+                    last, keys, values = prefill(x[:-1], mask)
+                    self.assertEqual(keys.shape, (dims["nLayer"], length, dims["hiddenDim"]))
+                    self.assertEqual(values.shape, keys.shape)
+                    np.testing.assert_allclose(last[0], expected, atol=0.02)
+                    engine.set_kv_f16_numpy(keys, values)
+                    np.testing.assert_allclose(engine.step_numpy(x[-1]), next_step, atol=0.02)
+            finally:
+                engine.close()
+                prefill.close()
+
     def test_native_engine_synthetic_parity_and_device_guards(self):
         engine_dll, ggml_bin_dir = resolve_ggml_paths()
         if engine_dll is None or ggml_bin_dir is None:

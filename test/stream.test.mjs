@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {Session,createLocalServer} from '../dist/index.js';
+import {Playback} from '../dist/playback.js';
 
 function fixture(run) {
   const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();
@@ -17,6 +18,123 @@ function fixture(run) {
 }
 const pcm=(send,data='AQACAAMA')=>send({event:'pcm',sampleRate:32000,data});
 const normal=({command,send})=>{if(command.cancel)send({event:'cancelled'});else{pcm(send);pcm(send);send({event:'done'});}};
+
+test('playout protection is bounded, reacts to a measured gap and decays when supply recovers', () => {
+  const fast = new Playback(0);
+  assert.equal(fast.startDelay(150, 800), 0);
+  fast.deliver(150, 800);
+  fast.deliver(1110, 800);
+  assert.equal(fast.metrics().playbackUnderruns, 1);
+  const retry = new Playback(fast.nextReserve());
+  const hold = retry.startDelay(150, 800);
+  assert.ok(hold >= 160 && hold <= 450);
+  retry.deliver(150 + hold, 800);
+  retry.deliver(1110, 800);
+  assert.equal(retry.metrics().playbackUnderruns, 0);
+  assert.ok(retry.nextReserve() < hold);
+  assert.equal(new Playback(0).startDelay(2000, 800), 450);
+});
+
+test('short progressive audio covers recurring work without carrying one-time prefill into later starts', () => {
+  const clock = new Playback(0);
+  assert.equal(clock.startDelay(165, 125, 65), 0);
+  clock.deliver(165, 125);
+  clock.report(180, 105);
+  clock.deliver(235, 240);
+  assert.ok(clock.nextReserve() <= 0);
+  assert.ok(new Playback(0).startDelay(270, 160, 180) > 0);
+});
+
+test('PCM still in transit cannot overwrite a fresh device measurement', () => {
+  const clock = new Playback(0);
+  assert.equal(clock.deliver(200, 800), 800);
+  clock.report(350, 40);
+  assert.equal(clock.deliver(360, 800), undefined);
+  assert.ok(clock.nextReserve() > 0);
+  assert.ok(clock.deliver(1000, 800) >= 800);
+});
+
+test('a slow progressive stream can queue a third block, and completion wakes a short phrase', async () => {
+  let nextBlock;
+  const s = fixture(({command, send}) => {
+    if (command.playback) return;
+    send({event:'pcm', sampleRate:32000, data:Buffer.alloc(10240).toString('base64'), nextBlockMs:65, startupCpuPercent:99});
+    pcm(send, 'AwQ=');
+    nextBlock(() => send({event:'done'}));
+  });
+  s.runtimeInfo.dynamicScheduling = true;
+  try {
+    const second = new Promise(resolve => { nextBlock = resolve; });
+    const stream = s.synthesizeStream({text:'two short blocks'});
+    let delivered = false;
+    const first = stream.next().then(item => { delivered = true; return item; });
+    const finish = await second;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(delivered, false);
+    finish();
+    const sizes = [(await first).value.pcm.length];
+    for await (const c of stream) sizes.push(c.pcm.length);
+    assert.deepEqual(sizes, [10240, 2]);
+  } finally { await s.close(); }
+});
+
+test('live SDK playback feedback can override the estimate and never leaks to the next request', async () => {
+  const reports = [];
+  const s = fixture(({command, send, child}) => {
+    if (command.playback) {
+      reports.push(command);
+      if (command.bufferedMs === 1750) {
+        child.stdout.write(JSON.stringify({event:'pcm', id:command.playback, sampleRate:32000, data:'AQACAAMA'})+'\n');
+        child.stdout.write(JSON.stringify({event:'done', id:command.playback})+'\n');
+      }
+      return;
+    }
+    pcm(send);
+    if (command.id === 2) send({event:'done'});
+  });
+  s.runtimeInfo.dynamicScheduling = true;
+  try {
+    const stream = s.synthesizeStream({text:'first'});
+    await stream.next();
+    assert.throws(() => stream.reportBufferedMs(-1), RangeError);
+    stream.reportBufferedMs(1750);
+    await stream.next();
+    const {profile} = await stream.completed;
+    assert.equal(profile.playbackReports, 1);
+    assert.ok(profile.minPlaybackBufferMs > 1000);
+    const next = s.synthesizeStream({text:'second'});
+    stream.reportBufferedMs(4500);
+    for await (const chunk of next) assert.equal(chunk.requestId, 2);
+    assert.equal((await next.completed).profile.playbackReports, 0);
+    assert.ok(!reports.some(r => r.bufferedMs === 4500));
+  } finally {await s.close();}
+});
+
+test('cancellation interrupts first-block protection without publishing stale audio', async () => {
+  const controller = new AbortController();
+  const s = fixture(({command, send}) => {
+    if (command.cancel) return send({event:'cancelled'});
+    if (command.playback) return;
+    if (command.id === 1) {
+      pcm(send);
+      setImmediate(() => controller.abort());
+    } else {
+      pcm(send, 'AwQ=');
+      send({event:'done'});
+    }
+  });
+  s.runtimeInfo.dynamicScheduling = true;
+  s.reserveMs = 450;
+  try {
+    const stream = s.synthesizeStream({text:'interrupted'}, {signal:controller.signal});
+    await assert.rejects(stream.next(), {name:'AbortError'});
+    await assert.rejects(stream.completed, {name:'AbortError'});
+    const retry = s.synthesizeStream({text:'retry'});
+    const clips = [];
+    for await (const c of retry) clips.push(...c.pcm);
+    assert.deepEqual(clips, [3,4]);
+  } finally {await s.close();}
+});
 
 test('public iterator owns PCM buffers and reports format/id/metrics',async()=>{
   const s=fixture(normal);

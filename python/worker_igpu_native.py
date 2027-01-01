@@ -23,6 +23,45 @@ class RequestCancelled(BaseException):
     """Cooperative cancellation exception."""
 
 
+class Playback:
+    """Request-local playout clock, updated by the SDK in the control thread."""
+
+    def __init__(self, urgent):
+        self.urgent = urgent
+        self.deadline = None
+        self.last_render = 0.0
+        self.coasting = False
+        self.gate = None
+
+    def report(self, buffered_ms):
+        self.deadline = time.perf_counter() + buffered_ms / 1000
+        gate = self.gate
+        if buffered_ms < 1200 and gate is not None:
+            gate.set()
+
+    def defer(self, first, generation, duration, profile):
+        # A slow first block needs the next tokens while the vocoder is busy.
+        # A fast one keeps the existing uncontended first-PCM path.
+        if first:
+            if not self.urgent and generation < 0.40 * duration:
+                return True
+            profile["earlyOverlap"] = 1
+            return False
+        if self.deadline is None:
+            return False
+        remaining = self.deadline - time.perf_counter()
+        # When well ahead, alternate the two stages to reduce peak contention.
+        # Resume overlap before the queued audio runs out, or on a cost spike.
+        if generation + self.last_render >= duration * 0.8 or remaining < 1.2:
+            self.coasting = False
+        # The live PCM player bounds its source queue at two seconds.
+        elif remaining > 1.8:
+            self.coasting = True
+        if self.coasting:
+            profile["serializedBlocks"] = profile.get("serializedBlocks", 0) + 1
+        return self.coasting
+
+
 def _process_rss_mib():
     try:
         import psutil
@@ -85,7 +124,7 @@ def prepare_sentences(req, frontend, lang, default_ref, emotion_refs):
     return sentences
 
 
-def trim_quiet_lead(pcm, sample_rate):
+def trim_quiet_lead(pcm, sample_rate, keep_ms=0):
     """Remove at most 100 ms of near-silence before the first detected signal."""
     import numpy as np
 
@@ -101,8 +140,32 @@ def trim_quiet_lead(pcm, sample_rate):
     )
     if not active.size:
         return pcm
-    skip = min(20, max(0, int(active[0]) - 6))
+    # A short progressive block must still cover the next render and the
+    # player's resampling delay. Keep quiet samples instead of waiting twice.
+    removable = int((pcm.size * 1000 / sample_rate - keep_ms) // 5)
+    skip = max(0, min(20, int(active[0]) - 6, removable))
     return pcm[skip * width:]
+
+
+def startup_blocks(chunks, stride):
+    """Feed two 6-token blocks, then 12, then the measured 18/24-token stride."""
+    import numpy as np
+
+    # Keep the native AR loop and its KV cache running. A final marker may
+    # arrive on its own when EOS follows an exact multiple of six tokens.
+    pending = []
+    ramp = iter((1, 1, 2))
+    target = next(ramp)
+    for tokens, final in chunks:
+        if tokens is not None:
+            pending.append(tokens)
+        if final or len(pending) >= target:
+            if len(pending) > 1:
+                yield np.concatenate(pending, axis=-1), final
+            else:
+                yield pending[0] if pending else None, final
+            pending.clear()
+            target = next(ramp, stride // 6)
 
 
 def synthesize_sentence_streaming(
@@ -129,12 +192,15 @@ def synthesize_sentence_streaming(
     prefill_fn=None,
     defer_overlap_after_first_chunk=False,
     fast_first_clause=False,
+    fixed_chunk_frames=None,
+    playback=None,
+    progressive=False,
 ):
     """Stream mono PCM16 chunks for a single sentence with optional iGPU/CPU pipeline overlap.
 
     When pipeline_overlap=True and streaming=True:
-      - Producer thread runs GgmlArRunner on AMD iGPU (Vulkan1), generating chunk k+1 tokens.
-      - Main consumer thread runs OvSovitsNative on OpenVINO CPU, synthesizing chunk k waveform.
+      - Producer thread runs GgmlArRunner on the Vulkan iGPU, generating chunk k+1 tokens.
+      - Main consumer thread runs OvSovitsNative, synthesizing chunk k waveform.
       - Separate deterministic RNGs ensure identical audio regardless of thread scheduling.
     """
     import numpy as np
@@ -191,8 +257,17 @@ def synthesize_sentence_streaming(
         yield output_sr, pcm
         return
 
+    # A fixed stride bounds the wait for speech even without a natural pause.
+    # Reusing block lengths also lets OpenVINO reuse the decoder's CPU kernels.
+    if fixed_chunk_frames is None and fast_first_clause:
+        fixed_chunk_frames = 21
+    if progressive:
+        import psutil
+        psutil.cpu_percent()  # Begin the load sample on the rendering thread.
+
     def _ar_stream_iter(cancel):
-        return ar_runner.generate_streaming(
+        stride = fixed_chunk_frames if fixed_chunk_frames is not None else min_chunk_length
+        chunks = ar_runner.generate_streaming(
             all_phones,
             all_bert,
             prompt_semantic,
@@ -200,23 +275,22 @@ def synthesize_sentence_streaming(
             top_k=top_k,
             top_p=top_p,
             temperature=temperature,
-            chunk_length=21 if fast_first_clause else min_chunk_length,
-            fixed_length_chunk=fast_first_clause,
+            chunk_length=6 if progressive else stride,
+            fixed_length_chunk=fixed_chunk_frames is not None,
             chunk_split_threshold=0.0,
             streaming=True,
             check_cancel=cancel,
             **prefill_kw,
         )
+        return startup_blocks(chunks, stride) if progressive else chunks
 
     # Producer/consumer queue when dual-device pipeline overlap is enabled.
     if pipeline_overlap:
-        chunk_q = queue.Queue(maxsize=4)
+        chunk_q = queue.Queue(maxsize=1 if playback else 4)
         sentinel = object()
         producer_exc = []
         stop_producer = threading.Event()
-        first_chunk_released = threading.Event()
-        if not defer_overlap_after_first_chunk:
-            first_chunk_released.set()
+        release_block = None
 
         def _producer_cancel():
             if stop_producer.is_set():
@@ -235,15 +309,36 @@ def synthesize_sentence_streaming(
 
         def _producer():
             t_p0 = time.perf_counter()
-            emitted_chunks = 0
+            block_start = t_p0
+            first = True
             try:
+                if progressive and sys.platform == "win32":
+                    # Only this short-lived thread feeds the iGPU. Give it one
+                    # priority step over CPU batch work, without raising the
+                    # OpenVINO thread pool or the rest of the process.
+                    import ctypes
+                    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+                    kernel.GetCurrentThread.restype = ctypes.c_void_p
+                    kernel.SetThreadPriority.argtypes = (ctypes.c_void_p, ctypes.c_int)
+                    if not kernel.SetThreadPriority(kernel.GetCurrentThread(), 1):
+                        raise ctypes.WinError(ctypes.get_last_error())
                 for semantic_chunk, is_final in _ar_stream_iter(_producer_cancel):
-                    _put_safe((semantic_chunk, is_final))
-                    emitted_chunks += 1
-                    if emitted_chunks == 1 and not is_final and not first_chunk_released.is_set():
-                        # Keep DDR5 & CPU cores 100% uncontended while SoVITS decodes chunk 0 (TTFA path).
-                        while not first_chunk_released.wait(timeout=0.02):
+                    wait = first and defer_overlap_after_first_chunk
+                    if playback is not None and not is_final:
+                        frames = semantic_chunk.size - (overlap_length if first else 0)
+                        elapsed = time.perf_counter() - block_start
+                        if progressive and first:
+                            prof["firstDecodeMs"] = max(0, elapsed * 1000 - ar_runner.last_prefill_ms)
+                        wait = playback.defer(wait, elapsed, frames * upsample_rate / output_sr, prof)
+                    gate = threading.Event() if wait and not is_final else None
+                    if playback is not None:
+                        playback.gate = gate
+                    _put_safe((semantic_chunk, is_final, gate))
+                    if gate is not None:
+                        while not gate.wait(timeout=0.05):
                             _producer_cancel()
+                    first = False
+                    block_start = time.perf_counter()
             except RequestCancelled:
                 pass
             except BaseException as exc:
@@ -263,6 +358,7 @@ def synthesize_sentence_streaming(
         prod_thread.start()
 
         def _iter_chunks():
+            nonlocal release_block
             try:
                 while True:
                     cancel_fn()
@@ -276,10 +372,12 @@ def synthesize_sentence_streaming(
                         if producer_exc:
                             raise producer_exc[0]
                         break
-                    yield item
+                    tokens, final, release_block = item
+                    yield tokens, final
             finally:
                 stop_producer.set()
-                first_chunk_released.set()
+                if release_block is not None:
+                    release_block.set()
                 while not chunk_q.empty():
                     try:
                         chunk_q.get_nowait()
@@ -289,7 +387,7 @@ def synthesize_sentence_streaming(
 
         chunk_iter = _iter_chunks()
     else:
-        first_chunk_released = None
+        release_block = None
 
         def _seq_iter():
             t_p0 = time.perf_counter()
@@ -339,7 +437,15 @@ def synthesize_sentence_streaming(
             overlap_frames=(last_latent[:, :, -eff_overlap_len * frame_mult :] if last_latent is not None else None),
             rng=sovits_rng,
         )
-        prof["sovitsMs"] = prof.get("sovitsMs", 0.0) + (time.perf_counter() - t_s0) * 1000.0
+        render_seconds = time.perf_counter() - t_s0
+        prof["sovitsMs"] = prof.get("sovitsMs", 0.0) + render_seconds * 1000.0
+        if playback is not None:
+            playback.last_render = render_seconds
+            if progressive and is_first_chunk and not is_final:
+                # The next six tokens overlap this render and never repeat
+                # text processing or prefill. Only recurring work needs cover.
+                prof["nextBlockMs"] = max(prof["firstDecodeMs"], render_seconds * 1000)
+                prof["startupCpuPercent"] = psutil.cpu_percent()
 
         if eff_overlap_len > overlap_length:
             keep = int((overlap_length + tok_len) * upsample_rate)
@@ -360,9 +466,16 @@ def synthesize_sentence_streaming(
         last_audio_chunk = audio_chunk
         pcm_chunk = sovits.audio_to_pcm16(audio_out)
         if fast_first_clause and len(previous_tokens) == 1:
-            pcm_chunk = trim_quiet_lead(pcm_chunk, output_sr)
-        if first_chunk_released is not None and not first_chunk_released.is_set():
-            first_chunk_released.set()
+            keep_ms = 0
+            if progressive and not is_final:
+                # A busy CPU can delay both the second render and the player.
+                # Cover the next render, the resampler and device callbacks.
+                load = prof["startupCpuPercent"]
+                margin = 100 if load >= 70 else 60 if load >= 40 else 40
+                keep_ms = max(80, prof["nextBlockMs"] + margin)
+            pcm_chunk = trim_quiet_lead(pcm_chunk, output_sr, keep_ms)
+        if release_block is not None:
+            release_block.set()
         yield output_sr, pcm_chunk
 
     if pause_samples > 0:
@@ -373,6 +486,10 @@ def main():
     started = time.perf_counter()
     config = json.loads(sys.stdin.readline())
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    if config.get("ggmlDevice") == "cpu":
+        # Let OpenVINO use the cores between GGML bursts without parking the
+        # OpenMP team at every short matrix multiply in a decode step.
+        os.environ.setdefault("KMP_BLOCKTIME", "1")
     if "VK_LOADER_LAYERS_DISABLE" not in os.environ:
         os.environ["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
     if config.get("ggmlBinDirectory") and "SOVITSKIT_GGML_BIN_DIR" not in os.environ:
@@ -387,8 +504,8 @@ def main():
     if python_dir not in sys.path:
         sys.path.insert(0, python_dir)
 
-    ov_threads = resolve_ov_threads(config)
-    gpt_prefill_device = resolve_gpt_prefill_device(config)
+    tuning = None
+    automatic_stride = "fixedChunkFrames" not in config
     ov_prefill = None
     ov_gpt_prefill_load_ms = 0.0
 
@@ -415,13 +532,21 @@ def main():
         }
         ref_load_ms = (time.perf_counter() - t_ref) * 1000.0
 
-        t_fe = time.perf_counter()
-        frontend = OvTextFrontend(config["ovFrontendDirectory"], config, ov_core=core)
-        ov_frontend_load_ms = (time.perf_counter() - t_fe) * 1000.0
-
         t_gpt = time.perf_counter()
         ar_runner = GgmlArRunner(config["ggmlGptDirectory"], config)
         ggml_gpt_load_ms = (time.perf_counter() - t_gpt) * 1000.0
+
+        adapter = ar_runner.engine.adapter
+        if adapter and config.get("autoTune", "eco") is not False:
+            from igpu_tuning import calibrate
+            tuning = calibrate(config, core, ar_runner, default_ref, adapter, synthesize_sentence_streaming)
+            config.update(tuning["selected"])
+
+        ov_threads = resolve_ov_threads(config)
+        gpt_prefill_device = resolve_gpt_prefill_device(config)
+        t_fe = time.perf_counter()
+        frontend = OvTextFrontend(config["ovFrontendDirectory"], config, ov_core=core)
+        ov_frontend_load_ms = (time.perf_counter() - t_fe) * 1000.0
 
         if gpt_prefill_device == "cpu":
             from ov_gpt_prefill import OvGptPrefill
@@ -438,6 +563,7 @@ def main():
     assert_zero_torch_runtime()
 
     pipeline_overlap = bool(config.get("pipelineOverlap", True))
+    dynamic = adapter is not None and config.get("dynamicScheduling", tuning is not None)
     ggml_modules = (
         ["gpt-transformer-step-24-layers", "gpt-embedding-predict-sampling"]
         if gpt_prefill_device == "cpu"
@@ -459,17 +585,23 @@ def main():
                 msg = json.loads(line)
                 if "cancel" in msg:
                     with control_lock:
-                        flag = controls.get(msg["cancel"])
-                    if flag is not None:
-                        flag.set()
+                        control = controls.get(msg["cancel"])
+                    if control is not None:
+                        control[0].set()
+                elif "playback" in msg:
+                    with control_lock:
+                        control = controls.get(msg["playback"])
+                    if control is not None and control[1] is not None:
+                        control[1].report(msg["bufferedMs"])
                 else:
                     req_id = msg["id"]
                     if type(req_id) is not int or req_id < 1:
                         raise ValueError("Invalid request id")
                     flag = threading.Event()
+                    clock = Playback(msg["_urgent"]) if dynamic and "_urgent" in msg else None
                     with control_lock:
-                        controls[req_id] = flag
-                    requests_q.put((msg, flag))
+                        controls[req_id] = (flag, clock)
+                    requests_q.put((msg, flag, clock))
         except Exception as exc:
             requests_q.put(exc)
         finally:
@@ -515,6 +647,9 @@ def main():
         ovGptPrefillLoadMs=ov_gpt_prefill_load_ms,
         referenceLoadMs=ref_load_ms,
         igpuDevice=ar_runner.device_name,
+        autoTune=tuning,
+        dynamicScheduling=dynamic,
+        fixedChunkFrames=config.get("fixedChunkFrames"),
         gptPrefillDevice=gpt_prefill_device,
         ovThreads=ov_threads,
         ovGptPrefillPrecision=(ov_prefill.precision if ov_prefill is not None else None),
@@ -537,7 +672,7 @@ def main():
                 break
             if isinstance(item, Exception):
                 raise item
-            req, active_cancel = item
+            req, active_cancel, playback = item
 
             ar_runner.prefill_calls = 0
             ar_runner.step_calls = 0
@@ -549,6 +684,8 @@ def main():
                 ov_prefill.last_ms = 0.0
                 ov_prefill.total_ms = 0.0
             profile = dict(frontendMs=0.0, bertMs=0.0, gptPrefillMs=0.0, gptArMs=0.0, sovitsMs=0.0)
+            if playback is not None:
+                profile.update(earlyOverlap=0, serializedBlocks=0)
 
             was_cancelled = False
             with contextlib.redirect_stdout(sys.stderr):
@@ -621,6 +758,10 @@ def main():
                                 profile=profile,
                                 prefill_fn=sent_prefill_fn,
                                 fast_first_clause=(idx == 0 and streaming and config.get("fastFirstClause", False)),
+                                fixed_chunk_frames=config.get("fixedChunkFrames"),
+                                playback=playback,
+                                progressive=bool(idx == 0 and playback and pipeline_overlap and tuning
+                                                 and automatic_stride and config["fixedChunkFrames"] in (18, 24)),
                                 defer_overlap_after_first_chunk=(idx == 0 and streaming and pipeline_overlap),
                             ):
                                 check_cancel()
@@ -628,10 +769,14 @@ def main():
                                     raise RuntimeError("Expected mono PCM16")
                                 if pcm.size == 0:
                                     continue
+                                next_block_ms = profile.pop("nextBlockMs", None)
                                 emit(
                                     "pcm",
                                     id=req["id"],
                                     sampleRate=int(sr),
+                                    nextBlockMs=next_block_ms,
+                                    startupCpuPercent=profile["startupCpuPercent"] if next_block_ms is not None else None,
+                                    pause=bool(playback and pcm.size == round(sr * pause_ms / 1000) and not np.any(pcm)),
                                     data=base64.b64encode(pcm.astype("<i2", copy=False).tobytes()).decode("ascii"),
                                 )
                 except RequestCancelled:

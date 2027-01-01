@@ -454,53 +454,66 @@ class _OvNumpyRunner:
         return {name: np.array(raw[port], copy=True) for name, port in self.output_ports.items()}
 
 
+POLYPHASE_IR = "polyphase-ir"
+IR_MODELS = ("encoder.xml", "encoder.bin", "flow_decoder.xml", "flow_decoder.bin")
+
+
+def verify_native_manifest(directory, config):
+    """Validate native model files and the auxiliary weights before use or conversion."""
+    manifest_path = directory / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError) as exc:
+        raise OvCacheCompatibilityError(f"Missing or unreadable OpenVINO SoVITS manifest: {exc}") from exc
+
+    if not manifest.get("validated"):
+        raise OvCacheCompatibilityError("OpenVINO SoVITS manifest is not validated; rebuild with prepare-ov-sovits")
+    recorded_id = manifest.get("identity", {})
+    if recorded_id.get("graphVersion") != GRAPH_VERSION:
+        raise OvCacheCompatibilityError(
+            f"Incompatible OpenVINO SoVITS graphVersion {recorded_id.get('graphVersion')!r}; expected {GRAPH_VERSION!r}"
+        )
+    # Verify full identity when source + sovits weights are provided; allow lean configs without them.
+    if config.get("source") and (config.get("models") or {}).get("sovits"):
+        src_mod = Path(config["source"]) / "GPT_SoVITS" / "module"
+        if src_mod.is_dir() and Path(config["models"]["sovits"]).is_file():
+            expected_id = identity(config, graph_version=GRAPH_VERSION)
+            if recorded_id != expected_id:
+                raise OvCacheCompatibilityError("OpenVINO SoVITS manifest identity mismatch; rebuild locally")
+
+    models_map = manifest.get("models")
+    if not isinstance(models_map, dict):
+        raise OvCacheCompatibilityError("OpenVINO SoVITS manifest missing 'models' checksum map")
+    required = IR_MODELS if manifest.get("sourceMode") == POLYPHASE_IR else REQUIRED_MODELS
+    for req_name in required:
+        if req_name not in models_map:
+            raise OvCacheCompatibilityError("Missing required model in manifest: " + req_name)
+        model_path = directory / req_name
+        if not model_path.is_file():
+            raise OvCacheCompatibilityError("Missing required model file: " + req_name)
+        if sha256(model_path) != models_map[req_name]:
+            raise OvCacheCompatibilityError(f"OpenVINO SoVITS checksum mismatch for {req_name}")
+
+    aux_name = manifest.get("auxFile") or AUX_FILENAME
+    aux_path = directory / aux_name
+    if not aux_path.is_file():
+        raise OvCacheCompatibilityError(f"Missing {aux_name} in {directory}; re-run prepare-ov-sovits")
+    recorded_aux_sha = manifest.get("auxSha256")
+    if not recorded_aux_sha or sha256(aux_path) != recorded_aux_sha:
+        raise OvCacheCompatibilityError(f"Checksum mismatch for {aux_name}; re-run prepare-ov-sovits")
+
+    return manifest
+
+
 class OvSovitsNative:
     """Zero-PyTorch OpenVINO + pure-NumPy SoVITS streaming acoustic engine."""
 
     def __init__(self, directory, config, ov_core=None):
         import numpy as np
         directory = Path(directory)
-        manifest_path = directory / "manifest.json"
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf8"))
-        except (FileNotFoundError, json.JSONDecodeError, OSError) as exc:
-            raise OvCacheCompatibilityError(f"Missing or unreadable OpenVINO SoVITS manifest: {exc}") from exc
-
-        if not manifest.get("validated"):
-            raise OvCacheCompatibilityError("OpenVINO SoVITS manifest is not validated; rebuild with prepare-ov-sovits")
-        recorded_id = manifest.get("identity", {})
-        if recorded_id.get("graphVersion") != GRAPH_VERSION:
-            raise OvCacheCompatibilityError(
-                f"Incompatible OpenVINO SoVITS graphVersion {recorded_id.get('graphVersion')!r}; expected {GRAPH_VERSION!r}"
-            )
-        # Verify full identity when source + sovits weights are provided; allow lean configs without them.
-        if config.get("source") and (config.get("models") or {}).get("sovits"):
-            src_mod = Path(config["source"]) / "GPT_SoVITS" / "module"
-            if src_mod.is_dir() and Path(config["models"]["sovits"]).is_file():
-                expected_id = identity(config, graph_version=GRAPH_VERSION)
-                if recorded_id != expected_id:
-                    raise OvCacheCompatibilityError("OpenVINO SoVITS manifest identity mismatch; rebuild locally")
-
-        models_map = manifest.get("models")
-        if not isinstance(models_map, dict):
-            raise OvCacheCompatibilityError("OpenVINO SoVITS manifest missing 'models' checksum map")
-        for req_name in REQUIRED_MODELS:
-            if req_name not in models_map:
-                raise OvCacheCompatibilityError("Missing required ONNX model in manifest: " + req_name)
-            model_path = directory / req_name
-            if not model_path.is_file():
-                raise OvCacheCompatibilityError("Missing required ONNX model file: " + req_name)
-            if sha256(model_path) != models_map[req_name]:
-                raise OvCacheCompatibilityError(f"OpenVINO SoVITS ONNX checksum mismatch for {req_name}")
-
-        aux_name = manifest.get("auxFile") or AUX_FILENAME
-        aux_path = directory / aux_name
-        if not aux_path.is_file():
-            raise OvCacheCompatibilityError(f"Missing {aux_name} in {directory}; re-run prepare-ov-sovits")
-        recorded_aux_sha = manifest.get("auxSha256")
-        if not recorded_aux_sha or sha256(aux_path) != recorded_aux_sha:
-            raise OvCacheCompatibilityError(f"Checksum mismatch for {aux_name}; re-run prepare-ov-sovits")
-
+        manifest = verify_native_manifest(directory, config)
+        recorded_id = manifest["identity"]
+        aux_path = directory / (manifest.get("auxFile") or AUX_FILENAME)
         with np.load(aux_path, allow_pickle=False) as aux:
             self.vq_embed = np.ascontiguousarray(aux["vq_embed"], dtype=np.float32)  # [1024, 768]
             self.enc_proj_w = np.ascontiguousarray(aux["enc_proj_w"], dtype=np.float32)  # [384, 192]
@@ -546,14 +559,19 @@ class OvSovitsNative:
         ov_threads = resolve_ov_threads(config)
         if ov_device == "CPU":
             compile_cfg["INFERENCE_NUM_THREADS"] = str(ov_threads)
+            # Bound the CPU JIT cache as new audio lengths arrive. Leave room for
+            # commonly repeated block and tail lengths in a warm streaming session.
+            compile_cfg["CPU_RUNTIME_CACHE_CAPACITY"] = 256
 
         try:
             full_name = str(ov_core.get_property(ov_device, "FULL_DEVICE_NAME")).strip()
         except Exception:
             full_name = ov_device
 
-        enc_compiled = ov_core.compile_model(str(directory / "encoder.onnx"), ov_device, compile_cfg)
-        fd_compiled = ov_core.compile_model(str(directory / "flow_decoder.onnx"), ov_device, compile_cfg)
+        is_ir = manifest.get("sourceMode") == POLYPHASE_IR
+        extension = "xml" if is_ir else "onnx"
+        enc_compiled = ov_core.compile_model(str(directory / f"encoder.{extension}"), ov_device, compile_cfg)
+        fd_compiled = ov_core.compile_model(str(directory / f"flow_decoder.{extension}"), ov_device, compile_cfg)
 
         self.core = ov_core
         self.ov_device = ov_device

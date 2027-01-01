@@ -104,12 +104,6 @@ def _copy_frontend_assets(source_root, assets_dir):
                     encoding="utf-8",
                 )
 
-    lid_src = Path(source_root) / "GPT_SoVITS" / "pretrained_models" / "fast_langdetect" / "lid.176.bin"
-    if lid_src.is_file():
-        lid_dst_dir = assets_dir / "fast_langdetect"
-        lid_dst_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(lid_src, lid_dst_dir / "lid.176.bin")
-
     return copied
 
 

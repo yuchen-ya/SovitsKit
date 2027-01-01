@@ -77,6 +77,64 @@ class TokenAudio:
 
 @unittest.skipIf(np is None, "NumPy required for PCM checks")
 class StreamTest(unittest.TestCase):
+    def test_progressive_stream_keeps_sola_overlap_through_stride_changes(self):
+        model = TokenAudio(chunks=13)
+        model.last_prefill_ms = 0
+        stream = model.synthesize(
+            pipeline_overlap=True, progressive=True, fast_first_clause=True,
+            fragment_interval=0, fixed_chunk_frames=18, playback=worker.Playback(urgent=False),
+        )
+        pcm = np.concatenate([audio for _, audio in stream])
+        expected = np.repeat([0, *range(101, 113)], 6 * model.upsample_rate)
+        np.testing.assert_array_equal(pcm, expected)
+
+    def test_progressive_blocks_preserve_exact_eos_and_partial_tail(self):
+        for stride in (18, 24):
+            for length in (6, 12, 21, 36, 72, 89):
+                source = np.arange(length).reshape(1, -1)
+                chunks = [(source[:, i:i + 6], i + 6 > length) for i in range(0, length, 6)]
+                if length % 6 == 0:
+                    chunks.append((None, True))
+                blocks = list(worker.startup_blocks(chunks, stride))
+                self.assertEqual([end for _, end in blocks], [False] * (len(blocks) - 1) + [True])
+                tokens = [data for data, _ in blocks if data is not None]
+                np.testing.assert_array_equal(np.concatenate(tokens, axis=-1), source)
+                if length >= 72:
+                    self.assertEqual([t.size for t in tokens[:4]], [6, 6, 12, stride])
+
+    def test_short_first_block_still_covers_the_following_render(self):
+        pcm = np.repeat([0, 100], [135 * 32, 25 * 32]).astype(np.int16)
+        trimmed = worker.trim_quiet_lead(pcm, 32000, keep_ms=125)
+        np.testing.assert_array_equal(trimmed, pcm[-125 * 32:])
+
+    def test_playback_feedback_releases_lookahead_and_preserves_all_samples(self):
+        # The second block starts with ample buffer. The renderer then reports
+        # a nearly empty player and must not wait for render completion.
+        clock = worker.Playback(urgent=True)
+        next_block = threading.Event()
+
+        class ChangingLoad(TokenAudio):
+            def generate_streaming(inner, *args, **kwargs):
+                for index, item in enumerate(super(ChangingLoad, inner).generate_streaming(*args, **kwargs)):
+                    if index == 2:
+                        next_block.set()
+                    yield item
+
+            def decode_streaming(inner, tokens, *args, **kwargs):
+                if tokens.size == 32:
+                    self.assertFalse(next_block.is_set())
+                    clock.report(150)
+                    self.assertTrue(next_block.wait(2))
+                return super(ChangingLoad, inner).decode_streaming(tokens, *args, **kwargs)
+
+        clock.report(2000)
+        stats = {}
+        audio = np.concatenate([pcm for _, pcm in ChangingLoad(chunks=5).synthesize(
+            playback=clock, defer_overlap_after_first_chunk=True, profile=stats, fragment_interval=0)])
+        self.assertEqual(stats["earlyOverlap"], 1)
+        self.assertEqual(stats["serializedBlocks"], 1)
+        np.testing.assert_array_equal(audio, np.repeat(np.arange(100, 105), 16 * 160))
+
     def test_exact_pause_in_both_output_modes(self):
         for streaming in (False, True):
             for ms in (0, 1001, 10000):
@@ -90,6 +148,22 @@ class StreamTest(unittest.TestCase):
             stream = TokenAudio().synthesize(pipeline_overlap=overlap, fast_first_clause=True, fragment_interval=0)
             pcm = np.concatenate([audio for _, audio in stream])
             np.testing.assert_array_equal(pcm, np.repeat([0, 100], [6 * 160, 9 * 160]))
+
+    def test_fixed_blocks_preserve_overlap_and_fast_lead_trim(self):
+        for fast in (False, True):
+            stream = TokenAudio(chunks=2).synthesize(
+                fixed_chunk_frames=16, fast_first_clause=fast, fragment_interval=0,
+            )
+            first, last = [audio for _, audio in stream]
+            lead = 6 if fast else 12
+            self.assertEqual(first.size, (lead + 2) * 160)
+            expected = np.repeat([0, 100, 101], [lead * 160, 4 * 160, 16 * 160])
+            np.testing.assert_array_equal(np.concatenate([first, last]), expected)
+
+    def test_fixed_block_length_does_not_split_non_streaming_speech(self):
+        stream = TokenAudio().synthesize(streaming=False, fixed_chunk_frames=10, fragment_interval=0)
+        (audio,) = [pcm for _, pcm in stream]
+        np.testing.assert_array_equal(audio, np.full(16 * 160, 100))
 
     def test_slow_consumer_does_not_lose_chunks_at_eof(self):
         model = TokenAudio(chunks=5)

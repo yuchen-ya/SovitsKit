@@ -301,6 +301,36 @@ class TestZeroTorchNativeRuntimePipeline(unittest.TestCase):
             with self.assertRaises(ov_sovits.OvCacheCompatibilityError):
                 ov_sovits.OvSovitsNative(d, cfg, ov_core=_FakeOvCore())
 
+    def test_polyphase_upsampling_preserves_dynamic_lengths_and_both_boundaries(self):
+        try:
+            import openvino as ov
+            import openvino.opset13 as op
+        except ImportError:
+            self.skipTest("OpenVINO required for the acoustic graph test")
+        from optimize_ov_sovits import replace_upsamplers
+
+        core = ov.Core()
+        rng = np.random.default_rng(123)
+        for stride, width in ((10, 20), (8, 16), (2, 8), (2, 2)):
+            with self.subTest(stride=stride, width=width):
+                x = op.parameter([1, 2, -1], np.float32)
+                weights = rng.standard_normal((2, 3, width), dtype=np.float32)
+                pad = [(width - stride) // 2]
+                y = op.convolution_backprop_data(
+                    x, op.constant(weights), [stride], pads_begin=pad, pads_end=pad, auto_pad="explicit"
+                )
+                model = ov.Model([y], [x])
+                cfg = {"INFERENCE_PRECISION_HINT": "f32"}
+                reference = core.compile_model(model, "CPU", cfg)
+                replace_upsamplers(model, [stride])
+                optimized = core.compile_model(model, "CPU", cfg)
+                for length in (1, 7, 12):
+                    samples = rng.standard_normal((1, 2, length), dtype=np.float32)
+                    expected = reference([samples])[0]
+                    actual = optimized([samples])[0]
+                    self.assertEqual(actual.shape, (1, 3, length * stride))
+                    np.testing.assert_allclose(actual, expected, atol=2e-6, rtol=1e-6)
+
     def test_load_reference_native_directory_and_direct_file_validation(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td) / "ref"

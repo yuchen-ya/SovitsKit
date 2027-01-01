@@ -379,16 +379,13 @@ class OvG2PW:
             if line.strip()
         ]
 
-        self.labels = sorted(list(set(ph for _, ph in poly_chars)))
+        self.labels = sorted({ph for _, ph in poly_chars})
+        label_ids = {ph: idx for idx, ph in enumerate(self.labels)}
         self.char2phonemes = {}
         for ch, ph in poly_chars:
-            self.char2phonemes.setdefault(ch, []).append(self.labels.index(ph))
-        self.chars = sorted(list(self.char2phonemes.keys()))
+            self.char2phonemes.setdefault(ch, []).append(label_ids[ph])
+        self.chars = sorted(self.char2phonemes)
         self.char2id = {ch: idx for idx, ch in enumerate(self.chars)}
-        self.char_phoneme_masks = {
-            ch: [1 if i in self.char2phonemes[ch] else 0 for i in range(len(self.labels))]
-            for ch in self.char2phonemes
-        }
         self.polyphonic_chars_new = set(self.chars) - NON_POLYPHONIC
         self.monophonic_chars_dict = {ch: ph for ch, ph in mono_chars if ch not in NON_MONOPHONIC}
 
@@ -414,6 +411,7 @@ class OvG2PW:
             "PERFORMANCE_HINT": "LATENCY",
             "INFERENCE_NUM_THREADS": str(max(1, int(threads))),
             "INFERENCE_PRECISION_HINT": precision,
+            "CACHE_MODE": "OPTIMIZE_SIZE",
         }
         self.compiled = ov_core.compile_model(str(self.frontend_dir / "g2pw.xml"), "CPU", cfg)
         self.infer_request = self.compiled.create_infer_request()
@@ -438,11 +436,13 @@ class OvG2PW:
 
     def _prepare_inputs(self, texts, query_ids):
         import numpy as np
-        input_ids, token_type_ids, attention_masks, phoneme_masks, char_ids, position_ids = [], [], [], [], [], []
+        input_ids, token_type_ids, attention_masks, char_ids, position_ids = [], [], [], [], []
+        # Each character has only a few valid readings. Expand just the requested rows.
+        phoneme_masks = np.zeros((len(query_ids), len(self.labels)), dtype=np.float32)
         tok_cache = {}
         max_len = 512
 
-        for text_raw, qid in zip(texts, query_ids):
+        for row, (text_raw, qid) in enumerate(zip(texts, query_ids)):
             text = text_raw.lower()
             cached = tok_cache.get(text)
             if cached is None:
@@ -483,7 +483,7 @@ class OvG2PW:
             input_ids.append(in_id)
             token_type_ids.append(tt_id)
             attention_masks.append(att_m)
-            phoneme_masks.append(self.char_phoneme_masks[q_char])
+            phoneme_masks[row, self.char2phonemes[q_char]] = 1
             char_ids.append(self.char2id[q_char])
             position_ids.append(pos_id)
 
@@ -493,7 +493,7 @@ class OvG2PW:
             "input_ids": np.array(pad(input_ids), dtype=np.int64),
             "token_type_ids": np.array(pad(token_type_ids), dtype=np.int64),
             "attention_masks": np.array(pad(attention_masks), dtype=np.int64),
-            "phoneme_masks": np.array(phoneme_masks, dtype=np.float32),
+            "phoneme_masks": phoneme_masks,
             "char_ids": np.array(char_ids, dtype=np.int64),
             "position_ids": np.array(position_ids, dtype=np.int64),
         }
@@ -611,6 +611,7 @@ class OvBert22L:
             "PERFORMANCE_HINT": "LATENCY",
             "INFERENCE_NUM_THREADS": str(max(1, int(threads))),
             "INFERENCE_PRECISION_HINT": self.precision,
+            "CACHE_MODE": "OPTIMIZE_SIZE",
         }
         self.compiled = ov_core.compile_model(str(self.frontend_dir / "bert_22l.xml"), "CPU", cfg)
         self.infer_request = self.compiled.create_infer_request()

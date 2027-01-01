@@ -11,6 +11,8 @@ export interface PcmChunk {
 export interface SynthesisStream extends AsyncIterableIterator<PcmChunk> {
   readonly requestId: number;
   readonly completed: Promise<Metrics>;
+  /** Remaining queued audio after accepting the latest PCM block, in ms. */
+  reportBufferedMs?(milliseconds: number): void;
 }
 
 export function pcmStream(requestId: number, completed: Promise<Metrics>, cancel: () => Promise<boolean>) {

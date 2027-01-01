@@ -27,9 +27,12 @@ try {
   // The source starts with NO dist/. npm pack must invoke prepack/build itself.
   const packed=JSON.parse((await run([npm,'pack','--json','--pack-destination',scratch],source)).stdout)[0];
   if(!packed.files.some(f=>f.path==='dist/index.js')||!packed.files.some(f=>f.path==='dist/index.d.ts'))throw Error('Clean pack omitted SDK output');
+  for(const path of ['python/wasapi_player.py','requirements/playback.txt','python/igpu_tuning.py','python/vulkan_igpu.py']){
+    if(!packed.files.some(file=>file.path===path))throw Error('Clean pack omitted '+path);
+  }
   await writeFile(join(consumer,'package.json'),JSON.stringify({name:'sovitskit-package-consumer',private:true,type:'module'}));
   await run([npm,'install','--offline','--ignore-scripts','--no-audit','--no-fund',join(scratch,packed.filename)],consumer);
-  await run(['--input-type=module','-e',`import assert from 'node:assert/strict';import {Session,loadConfig,doctor,init,createLocalServer}from 'sovitskit';for(const f of [Session,loadConfig,doctor,init,createLocalServer])assert.equal(typeof f,'function');`],consumer);
+  await run(['--input-type=module','-e',`import assert from 'node:assert/strict';import {Session,WasapiPlayer,loadConfig,doctor,init,createLocalServer}from 'sovitskit';for(const f of [Session,WasapiPlayer,loadConfig,doctor,init,createLocalServer])assert.equal(typeof f,'function');`],consumer);
   await run([join(consumer,'node_modules/sovitskit/dist/cli.js'),'--help'],consumer);
   await run([join(consumer,'node_modules/sovitskit/dist/cli.js'),'init'],consumer);
   const generated=JSON.parse(await readFile(join(consumer,'sovitskit.local.json'),'utf8'));

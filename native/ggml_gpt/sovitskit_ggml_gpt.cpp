@@ -29,7 +29,8 @@
 namespace {
 
 constexpr char GGSV_MAGIC[8] = {'G', 'G', 'S', 'V', '0', '0', '0', '1'};
-constexpr uint32_t GGSV_VERSION = 1;
+constexpr uint32_t GGSV_F16 = 1;
+constexpr uint32_t GGSV_Q8_0 = 2;
 constexpr size_t kGraphCapacity = 2048;
 constexpr int32_t kStepBucketGranularity = 64;
 constexpr size_t kPrefillLruCapacity = 8;
@@ -117,15 +118,15 @@ void ensure_vk_layers_disabled() {
 }
 
 struct LayerWeights {
-    ggml_tensor * qkv_w = nullptr;   // F16 [hidden_dim, 3*hidden_dim]
+    ggml_tensor * qkv_w = nullptr;   // F16 or Q8_0 [hidden_dim, 3*hidden_dim]
     ggml_tensor * qkv_b = nullptr;   // F32 [3*hidden_dim]
-    ggml_tensor * out_w = nullptr;   // F16 [hidden_dim, hidden_dim]
+    ggml_tensor * out_w = nullptr;   // F16 or Q8_0 [hidden_dim, hidden_dim]
     ggml_tensor * out_b = nullptr;   // F32 [hidden_dim]
     ggml_tensor * norm1_w = nullptr; // F32 [hidden_dim]
     ggml_tensor * norm1_b = nullptr; // F32 [hidden_dim]
-    ggml_tensor * w1 = nullptr;      // F16 [hidden_dim, ffn_dim]
+    ggml_tensor * w1 = nullptr;      // F16 or Q8_0 [hidden_dim, ffn_dim]
     ggml_tensor * b1 = nullptr;      // F32 [ffn_dim]
-    ggml_tensor * w2 = nullptr;      // F16 [ffn_dim, hidden_dim]
+    ggml_tensor * w2 = nullptr;      // F16 or Q8_0 [ffn_dim, hidden_dim]
     ggml_tensor * b2 = nullptr;      // F32 [hidden_dim]
     ggml_tensor * norm2_w = nullptr; // F32 [hidden_dim]
     ggml_tensor * norm2_b = nullptr; // F32 [hidden_dim]
@@ -1099,14 +1100,18 @@ GSV_GPT_API int32_t gsv_gpt_create(
         set_error(err_buf, err_buf_size, "Truncated weights header");
         return GSV_GPT_ERR_FORMAT;
     }
-    if (std::memcmp(hdr.magic, GGSV_MAGIC, sizeof(GGSV_MAGIC)) != 0 || hdr.version != GGSV_VERSION) {
+    if (std::memcmp(hdr.magic, GGSV_MAGIC, sizeof(GGSV_MAGIC)) != 0 ||
+        (hdr.version != GGSV_F16 && hdr.version != GGSV_Q8_0)) {
         std::fclose(f);
         set_error(err_buf, err_buf_size, "Invalid GGSV magic or version");
         return GSV_GPT_ERR_FORMAT;
     }
+    const ggml_type matrix_type = hdr.version == GGSV_Q8_0 ? GGML_TYPE_Q8_0 : GGML_TYPE_F16;
+    const int64_t block_size = ggml_blck_size(matrix_type);
     if (hdr.n_layer == 0 || hdr.n_layer > 128 ||
         hdr.hidden_dim == 0 || hdr.n_head == 0 ||
         (hdr.hidden_dim % hdr.n_head) != 0 ||
+        hdr.hidden_dim % block_size != 0 || hdr.ffn_dim % block_size != 0 ||
         hdr.ffn_dim == 0 || hdr.max_len == 0 || hdr.max_len > 8192) {
         std::fclose(f);
         set_error(err_buf, err_buf_size, "Invalid model dimensions in GGSV header");
@@ -1191,15 +1196,15 @@ GSV_GPT_API int32_t gsv_gpt_create(
     eng->layers.resize(static_cast<size_t>(eng->n_layer));
     for (int32_t l = 0; l < eng->n_layer; ++l) {
         LayerWeights & L = eng->layers[static_cast<size_t>(l)];
-        L.qkv_w   = ggml_new_tensor_2d(eng->ctx_weights, GGML_TYPE_F16, eng->hidden_dim, 3 * eng->hidden_dim);
+        L.qkv_w   = ggml_new_tensor_2d(eng->ctx_weights, matrix_type, eng->hidden_dim, 3 * eng->hidden_dim);
         L.qkv_b   = ggml_new_tensor_1d(eng->ctx_weights, GGML_TYPE_F32, 3 * eng->hidden_dim);
-        L.out_w   = ggml_new_tensor_2d(eng->ctx_weights, GGML_TYPE_F16, eng->hidden_dim, eng->hidden_dim);
+        L.out_w   = ggml_new_tensor_2d(eng->ctx_weights, matrix_type, eng->hidden_dim, eng->hidden_dim);
         L.out_b   = ggml_new_tensor_1d(eng->ctx_weights, GGML_TYPE_F32, eng->hidden_dim);
         L.norm1_w = ggml_new_tensor_1d(eng->ctx_weights, GGML_TYPE_F32, eng->hidden_dim);
         L.norm1_b = ggml_new_tensor_1d(eng->ctx_weights, GGML_TYPE_F32, eng->hidden_dim);
-        L.w1      = ggml_new_tensor_2d(eng->ctx_weights, GGML_TYPE_F16, eng->hidden_dim, eng->ffn_dim);
+        L.w1      = ggml_new_tensor_2d(eng->ctx_weights, matrix_type, eng->hidden_dim, eng->ffn_dim);
         L.b1      = ggml_new_tensor_1d(eng->ctx_weights, GGML_TYPE_F32, eng->ffn_dim);
-        L.w2      = ggml_new_tensor_2d(eng->ctx_weights, GGML_TYPE_F16, eng->ffn_dim, eng->hidden_dim);
+        L.w2      = ggml_new_tensor_2d(eng->ctx_weights, matrix_type, eng->ffn_dim, eng->hidden_dim);
         L.b2      = ggml_new_tensor_1d(eng->ctx_weights, GGML_TYPE_F32, eng->hidden_dim);
         L.norm2_w = ggml_new_tensor_1d(eng->ctx_weights, GGML_TYPE_F32, eng->hidden_dim);
         L.norm2_b = ggml_new_tensor_1d(eng->ctx_weights, GGML_TYPE_F32, eng->hidden_dim);
@@ -1240,10 +1245,11 @@ GSV_GPT_API int32_t gsv_gpt_create(
                && upload_tensor(L.norm2_w)
                && upload_tensor(L.norm2_b);
     }
+    const bool trailing_bytes = read_ok && std::fgetc(f) != EOF;
     std::fclose(f);
-    if (!read_ok) {
+    if (!read_ok || trailing_bytes) {
         delete eng;
-        set_error(err_buf, err_buf_size, "Truncated weights payload in GGSV file");
+        set_error(err_buf, err_buf_size, trailing_bytes ? "Unexpected data after GGSV weights" : "Truncated weights payload in GGSV file");
         return GSV_GPT_ERR_FORMAT;
     }
 

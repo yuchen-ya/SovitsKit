@@ -148,6 +148,7 @@ export class VoicePool implements SessionLike {
     this.lastVoice = name;
     const requestId = ++this.sequence;
     let running: SessionLike | undefined;
+    let playing: SynthesisStream | undefined;
     let abortLoad!: () => void;
     let cancelled = false;
     const interrupted = new Promise<never>((_, reject) => {
@@ -159,6 +160,7 @@ export class VoicePool implements SessionLike {
       running = session;
       if (output !== undefined) return { completed: session.synthesize(input, output), stream: undefined };
       const stream = session.synthesizeStream(input);
+      playing = stream;
       return { completed: stream.completed, stream };
     });
     const completed = started.then(result => result.completed).then(metrics => ({ ...metrics, requestId })).finally(() => {
@@ -178,16 +180,16 @@ export class VoicePool implements SessionLike {
     const onAbort = () => { void cancel(); };
     signal?.addEventListener('abort', onAbort, { once: true });
     this.active = { requestId, cancel };
-    return { requestId, started, completed };
+    return { requestId, started, completed, reportBufferedMs: (ms: number) => playing?.reportBufferedMs?.(ms) };
   }
 
   synthesizeStream(request: VoiceRequest, options: { signal?: AbortSignal } = {}): SynthesisStream {
-    const { requestId, started, completed } = this.dispatch(request, undefined, options.signal);
+    const { requestId, started, completed, reportBufferedMs } = this.dispatch(request, undefined, options.signal);
     void completed.catch(() => {}); // Iterator-only callers receive the same failure through next().
     const pool = this;
     let returned = false;
     return {
-      requestId, completed,
+      requestId, completed, reportBufferedMs,
       [Symbol.asyncIterator]() { return this; },
       async next() {
         if (returned) return { done: true, value: undefined };

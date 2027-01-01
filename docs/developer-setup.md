@@ -192,6 +192,59 @@ node "$kit/dist/cli.js" serve --config sovitskit.local.json --port 9879
    - 所有服务状态（`service-launcher.vbs`、`service-install.json`、`logs\service.log`、`service.control.json`）均写入应用目录 `.sovitskit/`（绝不写入 `node_modules`），`install` 持久化全部参数后，后续 `start` / `stop` / `restart` / `status` / `logs` / `uninstall` 无需重复传参。
    - 默认 `-AutostartMode auto`：管理员权限下注册 `AtLogOn` 计划任务；普通非管理员权限下自动降级为当前用户 Windows 启动目录（`Startup`）无窗口快捷方式（也可显式指定 `-AutostartMode task` 或 `-AutostartMode startup`）。
 
+### 核显首次启动调优
+
+使用 `ggml-ov-native` 和核显解码时，首次启动会在本地试跑，结束后才发送 `ready`。每种组合先预热一次，再合成两种长度的固定中文短句，不播放、不写出语音。请为首次启动留出几十秒，尤其是 OpenVINO 还没有编译缓存时。显式选择 `ggmlDevice: "cpu"` 的配置沿用手动设置。
+
+| `autoTune` | 选择方式 |
+|---|---|
+| `"eco"`（默认） | 比较每生成一秒声音消耗的进程 CPU 时间。在最低值的 5% 以内优先使用更少的线程，再比较 CPU 时间和首包延迟 |
+| `"balanced"` | 用各自的最小值归一化 CPU 用时与首包延迟，选择两项之和最小的组合 |
+| `"latency"` | 优先缩短首包等待 |
+| `false` | 跳过试跑和调优缓存，按配置中的设备、线程、分块参数执行 |
+
+自动档固定在 Vulkan 核显逐步解码。它先枚举物理设备，限定 GGML 只使用核显。没有符合条件的核显会报错。预填充比较核显和 CPU（要求有可用的预填充权重）。声学模型默认在 CPU 运行。若 Intel 核显也被 OpenVINO 确认为集成设备，还会试跑其 FP32 声学图。其他厂商的 OpenCL 声学路径未通过通用性验证，不纳入自动候选。
+
+自动档会覆盖 `gptPrefillDevice` 和 `ovSovitsDevice`。线程上限取 `ovThreads`（未设时用 `threads`）、进程可用逻辑处理器数和 8 中的最小值。保留指定的 `fixedChunkFrames`，省略时比较 18 和 24 帧。分块和预填充位置都可能改变音频。调优时排除实时系数大于等于 1 或播放缓冲耗尽的组合。若所有组合都不达标，使用本轮的临时结果并返回 `limited`，下次重新试跑。
+
+三档结果共用 `stateDir/cache/igpu-tuning/<标识>.json`，与 OpenVINO 编译缓存分开。原配置文件保持不变。更换核显、驱动、CPU、可用核心、模型、参考音频或相关设置会重新测。通过 `session.runtimeInfo.autoTune` 查看档位、状态、耗时、所选设置和本地文件路径。只删除该路径指向的调优文件即可在下次启动时重测。`/health` 的 `backend.autoTune` 提供不含文件路径的摘要。
+
+### 流式播放动态调度
+
+核显自动档默认启用 `dynamicScheduling`，可设为 `false` 单独关闭。使用 `autoTune: false` 手动固定设备时，可显式设 `dynamicScheduling: true`。核显自动档开启流水线并省略 `fixedChunkFrames` 时，实时首句先输出 6、6、12 帧，再恢复校准选定的 18 或 24 帧。首包保护只估算后续解码和声学渲染的耗时。裁剪句首静音时会留出下一块的生成与播放余量。分块可能改变音频接缝，显式指定块长可保留固定切分。写 WAV 和非流式请求跳过播放保护。
+
+当第一块生成较慢时，核显会在声学模型渲染第一块期间提前准备下一块语义。SDK 根据生成速度和上一句的供音余量，将第一块的保护计时器设为 0 至 450 毫秒。渐进分块会在第一块生成期间采样整机 CPU 占用，达到 95% 时用足保护窗口。后续两块到齐、短句结束或取消时提前结束等待。系统忙时计时器回调可能略晚。Windows 下只提高当前核显提交线程一级优先级。启用 `pipelineOverlap` 时，播放余量高于 1.8 秒且推理足够快会错开两个阶段。低于 1.2 秒或推理耗时上升会恢复并行。推理长期慢于播放时仍可能断音。
+
+SDK 默认按首块交付即播放估算缓冲。HTTP 无法得知远端播放进度。若播放器能取得真实队列时长，可在每次添加 PCM 后调用 `stream.reportBufferedMs?.(毫秒数)`。该值包括刚加入的音频，必须为非负有限数。每次请求独立计算。通过 `session.runtimeInfo.dynamicScheduling` 和 `/health` 的同名后端字段确认开关，通过 `stream.completed` 返回的 `profile` 查看首包保护时长、最小余量和可能断音的次数。
+
+### 可选的 Q8_0 原生 GPT
+
+使用本版本的 `build.ps1` 重新编译桥接 DLL 后，可在轻量运行环境中把已验证的 F16 GPT 转换到一个新目录。转换器会在核显上对照原始权重检查预填充和连续三步解码。仅用 CPU 验证时追加 `--device cpu`。
+
+```powershell
+$voice = ".sovitskit/engines/my-voice-igpu"
+.\.sovitskit\runtimes\igpu-native\Scripts\python.exe "$kit/python/quantize_ggml_gpt.py" "$voice/ggml-gpt" "$voice/ggml-gpt-q8" --ggml-bin .sovitskit/runtimes/ggml-vulkan/bin
+```
+
+将配置副本的 `ggmlGptDirectory` 指向新目录，`ggmlBinDirectory` 指向新版 DLL。GGSV v2 采用 Q8_0 保存四个投影矩阵，保留 F32 偏置和归一化参数。设置 `gptPrefillDevice` 为 `"cpu"` 后，OpenVINO 直接从同一份权重构建预填充图，最后一层仅计算末位置的注意力输出和前馈网络，所有位置的键值都交给 GGML。无需复制 `prefill.onnx`。两种后端各自分配运行内存。
+
+若希望核显负责逐步解码，使用 `ggmlDevice: "igpu"`。在 CPU 较强的机器上也可试 `ggmlDevice: "cpu"`，原生工作进程在未指定 `KMP_BLOCKTIME` 时将它设为 1 ms，以减少 OpenMP 在等待期间与 OpenVINO 的竞争。
+
+流式首包可单独试用 `fixedChunkFrames: 18` 或 `21`。它会对所有子句按固定帧数切块，可能改变停顿、衔接和发音。量化也可能改变采样结果。请用自己的文本和参考音频试听。切回原配置并设 `autoTune: false` 即可恢复 F16 和原切分策略。
+
+### 可选的 SoVITS 多相上采样
+
+对于 `ggml-ov-native`，可以从已验证的原始 `ov-sovits` 目录生成独立的声学模型。这个转换与 GPT 权重格式无关。请为每个声学模型指定一个尚不存在的输出目录。
+
+```powershell
+$voice = ".sovitskit/engines/my-voice-igpu"
+.\.sovitskit\runtimes\igpu-native\Scripts\python.exe "$kit/python/optimize_ov_sovits.py" "$voice/ov-sovits" "$voice/ov-sovits-ir"
+```
+
+转换器把声码器每层步长为 S 的转置卷积分解成 S 组普通卷积输出，按原采样顺序交错排列后裁掉两端的填充。编码器和流模型保留原计算结构。OpenVINO IR 使用 FP16 压缩权重，写入清单前用 FP32 对比新旧图在两种长度下的输出。浮点舍入可能改变波形，部署前应使用实际参考音频和运行精度试听。
+
+把配置副本的 `ovSovitsDirectory` 指向新目录即可。手动对比时可设 `autoTune: false`、`ggmlDevice: "igpu"`、`gptPrefillDevice: "cpu"`、`ovSovitsDevice: "cpu"` 和 `ovThreads: 4`。若更重视减少 CPU 工作量，也可将预填充交给核显。该设置可能增加首包等待。更改 `ovThreads` 会同时影响文本前端、CPU 预填充和声学推理。
+
 <a id="prebuilt-wheels"></a>
 
 ## 6. 可选预编译中文分词件（免 MSVC 编译）

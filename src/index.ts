@@ -10,7 +10,9 @@ import { wavHeader } from './wav.js';
 import { validateSpeechInput, type Request } from './request.js';
 export type { Request, SpeechSegment } from './request.js';
 import { pcmStream, type SynthesisStream } from './pcm-stream.js';
+import { Playback } from './playback.js';
 export type { PcmChunk, SynthesisStream } from './pcm-stream.js';
+export { WasapiPlayer, type WasapiOptions, type PlaybackResult, type PlaybackSource } from './wasapi.js';
 export { loadConfig, doctor, init, UPSTREAM_COMMIT, type Config, type AccelerationMode } from './config.js';
 export { createLocalServer, type LocalServerOptions, type BusyPolicy } from './server.js';
 export {
@@ -76,6 +78,8 @@ export class Session {
   private loadMs = 0;
   private requestSequence=0;
   private activeRequestId?: number;
+  private reserveMs = 0;
+  private wakePlayback?: (incoming?: Event) => void;
   private cancelRequested=false;
   private finishing=false;
   private streamDiscard?: () => void;
@@ -115,11 +119,13 @@ export class Session {
         const event = JSON.parse(line) as Event;
         if (event.event === 'error') { this.abort(new Error(String(event.message))); return; }
         if (!['ready', 'pcm', 'done', 'cancelled'].includes(event.event)) throw new Error('Unexpected runtime event');
+        if (!event.pause) this.wakePlayback?.(event);
         if (this.waiter) { const w = this.waiter; this.waiter = undefined; clearTimeout(w.timer); w.resolve(event); } else { this.queue.push(event); if(this.queue.length>=2) this.child.stdout.pause(); }
       } catch (e) { this.abort(e instanceof Error ? e : new Error(String(e))); }
     });
   }
   private fail(e: Error, discard=true) {
+    this.wakePlayback?.();
     if(discard) this.queue.length=0;
     const isFirstFailure = !this.failure;
     if (isFirstFailure) this.failure = e;
@@ -163,6 +169,22 @@ export class Session {
     this.busy=false; this.activeRequestId=undefined; this.finishing=false; this.streamDiscard=undefined;
     this.cancellation?.resolve(cancelled); this.cancellation=undefined;
   }
+  private async waitForAudio(ms: number, progressive: boolean) {
+    // Under contention, a second tiny block may not cover the next, larger
+    // render. The existing stdout queue can hold two events without growing.
+    const needed = progressive ? 2 : 1;
+    if (ms <= 0 || this.failure || this.queue.filter(e => !e.pause).length >= needed ||
+        this.queue.some(e => e.event !== 'pcm')) return;
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, ms);
+      this.wakePlayback = incoming => {
+        if (incoming?.event === 'pcm' && this.queue.length + 1 < needed) return;
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+    this.wakePlayback = undefined;
+  }
   /** Real PCM16 stream. Consume or close it; at most one request runs per Session. */
   synthesizeStream(request: Request, options: {signal?: AbortSignal} = {}): SynthesisStream {
     if(options.signal?.aborted) throw new SynthesisCancelledError();
@@ -178,11 +200,24 @@ export class Session {
     // Iterator-only users still observe failures through next().
     void completed.catch(()=>{});
     const pipe=pcmStream(id,completed,()=>{ if(this.activeRequestId!==id) return Promise.resolve(false); void this.cancel(); return Promise.resolve(true); });
-    this.streamDiscard=pipe.discard;
+    this.streamDiscard=()=>{ this.wakePlayback?.(); pipe.discard(); };
     const onAbort=()=>{if(this.activeRequestId===id) void this.cancel();};
     signal?.addEventListener('abort',onAbort,{once:true});
     const t0=performance.now();
-    this.child.stdin.write(JSON.stringify({ ...request, id, seed: request.seed ?? 9001, topK: request.topK ?? 5, topP: request.topP ?? 0.8, temperature: request.temperature ?? 0.7 })+'\n');
+    // Only the live iterator is played. File synthesis must never wait for a player.
+    const playback = release && request.streaming && this.runtimeInfo.dynamicScheduling
+      ? new Playback(this.reserveMs) : undefined;
+    const feedback = (bufferedMs: number) => {
+      this.child.stdin.write(JSON.stringify({ playback: id, bufferedMs }) + '\n');
+    };
+    if (playback) {
+      pipe.iterator.reportBufferedMs = ms => {
+        if (this.activeRequestId !== id || this.closed || this.failure || this.cancelRequested) return;
+        playback.report(performance.now() - t0, ms);
+        feedback(ms);
+      };
+    }
+    this.child.stdin.write(JSON.stringify({ ...request, id, _urgent: playback?.urgent, seed: request.seed ?? 9001, topK: request.topK ?? 5, topP: request.topP ?? 0.8, temperature: request.temperature ?? 0.7 })+'\n');
     if(signal?.aborted) onAbort();
     void (async (): Promise<Metrics> => {
       let first: number|undefined,firstBytes=0,bytes=0,rate=0,chunks=0,cancelled=false;
@@ -203,8 +238,20 @@ export class Session {
             if(!pcm.length) continue;
             if(pcm.length%2 || (rate && sr!==rate)) throw new Error('Invalid PCM stream');
             if(this.cancelRequested) continue;
-            if(first===undefined) { first=performance.now()-t0;firstBytes=pcm.length; }
-            if(process.env.SOVITSKIT_RECORD_PCM_TIMELINE==='1') timeline.push({atMs:performance.now()-t0,bytes:pcm.length});
+            const durationMs = pcm.length * 500 / sr;
+            if (first === undefined && playback) {
+              const nextBlockMs = typeof e.nextBlockMs === 'number' ? e.nextBlockMs : undefined;
+              const cpu = typeof e.startupCpuPercent === 'number' ? e.startupCpuPercent : undefined;
+              const delay = playback.startDelay(performance.now() - t0, durationMs, nextBlockMs, cpu);
+              await this.waitForAudio(delay, nextBlockMs !== undefined);
+              if (this.failure) throw this.failure;
+              if (this.cancelRequested) continue;
+            }
+            const atMs = performance.now() - t0;
+            if(first===undefined) { first=atMs;firstBytes=pcm.length; }
+            const estimate = playback?.deliver(atMs, durationMs);
+            if (estimate !== undefined) feedback(estimate);
+            if(process.env.SOVITSKIT_RECORD_PCM_TIMELINE==='1') timeline.push({atMs,bytes:pcm.length});
             rate=sr;bytes+=pcm.length;chunks++;
             await pipe.push({requestId:id,format:'s16le',channels:1,sampleRate:sr,pcm});
           } else if(e.event==='done') {
@@ -212,6 +259,10 @@ export class Session {
             if(this.cancelRequested) throw new SynthesisCancelledError();
             const total=performance.now()-t0;
             if(!bytes||!rate||first===undefined) throw new Error('Runtime completed without PCM');
+            if (playback) {
+              this.reserveMs = playback.nextReserve();
+              e.profile = { ...e.profile as Record<string, number>, ...playback.metrics() };
+            }
             const seconds=bytes/(rate*2);
             if(typeof e.rssMiB==='number' && Number.isFinite(e.rssMiB)) this.runtimeInfo={...this.runtimeInfo,rssMiB:e.rssMiB};
             const igpuDevice = (e.igpuDevice ?? this.runtimeInfo.igpuDevice) as string | null | undefined;

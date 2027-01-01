@@ -1,6 +1,6 @@
 {
   "name": "sovitskit",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Windows developer SDK/CLI and local PCM streaming service for GPT-SoVITS (TensorRT GPU, Zero-PyTorch iGPU, Pure CPU & supervised daemon)",
   "author": "yuchen-ya",
   "keywords": [
@@ -67,6 +67,7 @@
     "docs/releases/0.3.0.md",
     "docs/releases/0.3.1.md",
     "docs/releases/0.4.0.md",
+    "docs/releases/0.5.0.md",
     "requirements/cpu-inputs.sources.json",
     "requirements/gpu-inputs.sources.json",
     "scripts/fetch-inputs.mjs"

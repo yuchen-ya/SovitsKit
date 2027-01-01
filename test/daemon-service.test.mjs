@@ -473,6 +473,46 @@ test('HTTP busyPolicy=preempt cancels active synthesis cleanly and starts incomi
   }
 });
 
+test('HTTP playback feedback follows one live stream even when clients reuse request IDs', async () => {
+  const reports = [];
+  let finish;
+  const { session } = mockSession(({ command, send }) => {
+    if (command.playback !== undefined) {
+      if (command.bufferedMs === 123.5 || command.bufferedMs === 0) reports.push(command.bufferedMs);
+      return;
+    }
+    if (command.cancel) return send({ event: 'cancelled' });
+    finish = () => send({ event: 'done' });
+    sendPcm(send, Buffer.alloc(32000).toString('base64'));
+  }, { dynamicScheduling: true });
+  const service = await createLocalServer(session, { port: 0, busyPolicy: 'preempt' });
+  const start = () => postJson(service.url, '/v1/audio/speech', { input: 'test', request_id: 'reused' });
+  const report = (playback_id, buffered_ms) => postJson(service.url, '/v1/audio/playback', { playback_id, buffered_ms });
+  try {
+    const first = await start();
+    const old = first.headers.get('x-sovitskit-playback-id');
+    assert.ok(old);
+    const drained = first.arrayBuffer().catch(() => {});
+    const second = await start();
+    const token = second.headers.get('x-sovitskit-playback-id');
+    assert.notEqual(token, old);
+    assert.equal((await report(old, 123.5)).status, 409);
+    assert.equal((await report(token, -1)).status, 400);
+    assert.equal((await report(token, 123.5)).status, 204);
+    assert.equal((await report(token, 0)).status, 204);
+    finish();
+    await Promise.all([drained, second.arrayBuffer()]);
+    assert.deepEqual(reports, [123.5, 0]);
+    assert.equal((await report(token, 0)).status, 409);
+    const health = await (await fetch(service.url + '/health')).json();
+    assert.equal(health.backend.lastPlayback.reports, 2);
+    assert.equal(JSON.stringify(health).includes(token), false);
+  } finally {
+    await service.close();
+    await session.close();
+  }
+});
+
 test('HTTP /health exposes enriched supervisor & backend telemetry without leaking private paths', async () => {
   let resolveSpawn;
   const spawnGate = new Promise(r => { resolveSpawn = r; });
@@ -480,7 +520,7 @@ test('HTTP /health exposes enriched supervisor & backend telemetry without leaki
     if (command.cancel) { send({ event: 'cancelled' }); return; }
     sendPcm(send);
     send({ event: 'done', accelerationUsed: 'ggml-ov', rssMiB: 799.5 });
-  });
+  }, { fixedChunkFrames: 18, autoTune: { mode: 'eco', status: 'cached', elapsedMs: 3.5, path: 'SECRET_TUNING_PATH' } });
 
   const sup = SupervisedSession.create(
     { reference: { text: 'warm', language: 'zh' } },
@@ -522,6 +562,8 @@ test('HTTP /health exposes enriched supervisor & backend telemetry without leaki
     assert.equal(health.backend.ovSovitsDevice, 'cpu');
     assert.equal(health.backend.ovSovitsPrecision, 'f32');
     assert.equal(health.backend.rssMiB, 799.5);
+    assert.equal(health.backend.fixedChunkFrames, 18);
+    assert.deepEqual(health.backend.autoTune, { mode: 'eco', status: 'cached', elapsedMs: 3.5 });
     assert.equal(JSON.stringify(health).includes('SECRET_EXECUTABLE_PATH'), false);
   } finally {
     await service.close();
@@ -765,6 +807,12 @@ test('ggml-ov-native config validation, lean doctor() (dir & file referenceNativ
     // Round 4: ovThreads and gptPrefillDevice validation
     validateConfig({ ...c, ovThreads: 8, gptPrefillDevice: 'igpu' });
     validateConfig({ ...c, ovThreads: 8, gptPrefillDevice: 'cpu' });
+    for (const autoTune of [false, 'eco', 'balanced', 'latency']) validateConfig({ ...c, autoTune });
+    validateConfig({ ...c, autoTune: false, dynamicScheduling: true });
+    assert.throws(() => validateConfig({ ...c, dynamicScheduling: 'true' }), /dynamicScheduling/);
+    assert.throws(() => validateConfig({ ...c, dynamicScheduling: true, ggmlDevice: 'cpu' }), /iGPU/);
+    assert.throws(() => validateConfig({ ...c, autoTune: 'cuda' }), /autoTune/);
+    assert.throws(() => validateConfig({ ...c, autoTune: 'eco', ggmlDevice: 'cpu' }), /iGPU/);
     assert.throws(() => validateConfig({ ...c, ovThreads: 0 }), /ovThreads/);
     assert.throws(() => validateConfig({ ...c, ovThreads: 65 }), /ovThreads/);
     assert.throws(() => validateConfig({ ...c, ovThreads: 4.5 }), /ovThreads/);
@@ -792,12 +840,27 @@ test('ggml-ov-native config validation, lean doctor() (dir & file referenceNativ
     assert.equal(checkNames.has('source'), false);
     assert.equal(checkNames.has('gpt'), false);
 
-    // When gptPrefillDevice === 'cpu', doctor() checks ggml-gpt/prefill.onnx
-    const cpuPrefillChecksMissing = await doctor({ ...c, gptPrefillDevice: 'cpu' });
+    // A pinned CPU prefill needs an ONNX file in v1. Auto tuning can use the iGPU alone.
+    const manual = { ...c, gptPrefillDevice: 'cpu', autoTune: false };
+    assert.ok((await doctor({ ...c, gptPrefillDevice: 'cpu' })).every(x => x.exists));
+    const cpuPrefillChecksMissing = await doctor(manual);
     assert.equal(cpuPrefillChecksMissing.find(x => x.name === 'ggml-gpt/prefill.onnx')?.exists, false);
+    await writeFile(resolve(gptDir, 'manifest.json'), '{"formatVersion":2}');
+    const sharedWeightsChecks = await doctor(manual);
+    assert.ok(sharedWeightsChecks.every(x => x.exists));
+    await writeFile(resolve(gptDir, 'manifest.json'), '{"formatVersion":1}');
     await writeFile(resolve(gptDir, 'prefill.onnx'), 'onnx');
-    const cpuPrefillChecksPresent = await doctor({ ...c, gptPrefillDevice: 'cpu' });
+    const cpuPrefillChecksPresent = await doctor(manual);
     assert.equal(cpuPrefillChecksPresent.find(x => x.name === 'ggml-gpt/prefill.onnx')?.exists, true);
+
+    await writeFile(resolve(sovitsDir, 'manifest.json'), '{"sourceMode":"polyphase-ir"}');
+    for (const name of ['encoder.xml', 'encoder.bin', 'flow_decoder.xml']) {
+      await writeFile(resolve(sovitsDir, name), 'ir');
+    }
+    const incompleteIr = await doctor(c);
+    assert.deepEqual(incompleteIr.filter(x => !x.exists).map(x => x.name), ['ov-sovits/flow_decoder.bin']);
+    assert.ok(!incompleteIr.some(x => x.name.endsWith('.onnx')));
+    await writeFile(resolve(sovitsDir, 'flow_decoder.bin'), 'weights');
 
     // Direct .npz file path for referenceNativePath also works
     const directRefCfg = { ...c, referenceNativePath: resolve(refDir, 'reference_native.npz') };

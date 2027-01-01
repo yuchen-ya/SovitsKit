@@ -40,15 +40,18 @@ Relative paths resolve from the configuration file's directory. `init` generates
 | `trtSpeakerEngine` | `string` | Required for `trt-speaker` | Path to validated `speaker.plan` |
 | `ggmlGptDirectory` | `string` | Required for `ggml-ov` / `ggml-ov-native` | Directory containing `manifest.json`, `weights.ggsv`, and (for native) `gpt_aux.npz` / optional `prefill.onnx` |
 | `ggmlBinDirectory` | `string` | Optional (`SOVITSKIT_GGML_BIN_DIR`) | Directory containing `sovitskit_ggml_gpt.dll` and user-supplied `ggml-vulkan.dll` / `ggml*.dll` |
-| `ovSovitsDirectory` | `string` | Required for `ggml-ov` / `ggml-ov-native` / `ov-cpu` | Directory containing `manifest.json`, `encoder.onnx`, `flow_decoder.onnx`, and (for native) `sovits_aux.npz` |
+| `ovSovitsDirectory` | `string` | Required for `ggml-ov` / `ggml-ov-native` / `ov-cpu` | Directory containing `manifest.json`, `encoder.onnx`, `flow_decoder.onnx`, and (for native) `sovits_aux.npz`. The native worker also accepts `polyphase-ir` bundles with `encoder.{xml,bin}` and `flow_decoder.{xml,bin}` in place of the two ONNX files. |
 | `ovFrontendDirectory` | `string` | Required for `ggml-ov-native` | Directory containing `manifest.json`, `bert_22l.{xml,bin}`, `vocab.txt`, `g2pw.{xml,bin}` |
 | `referenceNativePath` | `string` | Required for `ggml-ov-native` | Path to `reference_native.npz` (or validated directory with `manifest.json`) |
 | `emotionReferences` | `Record<string, string>` | Optional for `ggml-ov-native` | Local label to native reference directory or NPZ file. The worker preloads the map at startup. |
 | `fastFirstClause` | `boolean` | `false` | For native streaming, use 21-frame blocks for the first clause and trim up to 100 ms of quiet lead. |
+| `fixedChunkFrames` | integer 10–78 | unset | Use a fixed number of semantic frames per block in every native streaming clause. Overrides mute-based splitting and the 21-frame size. Lead trimming still follows `fastFirstClause`. Shorter blocks can change pronunciation and seams. Non-streaming requests ignore this setting. |
 | `ggmlDevice` | `"igpu" \| "cpu"` | Follows `device` | Overrides the ggml AR backend. A CPU build of the backend is needed for CPU inference. |
+| `autoTune` | `"eco" \| "balanced" \| "latency" \| false` | `"eco"` for native iGPU decoding | First launch measures local streaming and saves all three profiles under `stateDir/cache/igpu-tuning`. Automatic profiles keep AR on the iGPU, choose prefill and acoustic placement, cap threads at `ovThreads` or `threads`, and honor explicit `fixedChunkFrames`. Use `false` to pin manual settings. Explicit CPU decoding skips tuning. |
+| `dynamicScheduling` | boolean | on for automatic native iGPU streams | Adjust first-block delivery and GPT/SoVITS overlap while streaming. With auto-tuning, pipeline overlap and no explicit stride, the first clause starts with 6, 6 and 12 frames before returning to the selected stride. Pinned profiles retain their block size. File output and non-streaming requests bypass it. |
 | `ovSovitsDevice` / `ovSovitsPrecision` / `ovBertPrecision` | `"cpu" \| "gpu"` / `"bf16" \| "f32"` | `"cpu"` / `"bf16"` / `"bf16"` | OpenVINO execution device & precision hints for SoVITS and 22-layer BERT |
 | `ovCacheDirectory` / `ovThreads` | `string` / `integer` | `stateDir/cache/openvino` / `threads` | OpenVINO compiled-model disk cache and inference thread count |
-| `gptPrefillDevice` / `pipelineOverlap` | `"igpu" \| "cpu"` / `boolean` | `"igpu"` / `true` | Optional CPU OpenVINO GPT prefill offload and dual-device AR/SoVITS streaming overlap |
+| `gptPrefillDevice` / `pipelineOverlap` | `"igpu" \| "cpu"` / `boolean` | `"igpu"` manually / `true` | CPU prefill uses OpenVINO with `prefill.onnx` for GGSV v1 or shared `weights.ggsv` for v2. Automatic tuning overrides the prefill setting. Overlap allows AR to run while SoVITS renders the previous block. |
 | `g2pwDevice` | `"cpu" \| "cuda"` | `"cpu"` | G2PW polyphone model device; CPU FP32 saves ~1.18 GiB VRAM on CUDA |
 | `bertDevice` | `"cpu" \| "cuda"` | Follows `device` | 22-layer pruned BERT device; `"cuda"` = Tier A default, `"cpu"` = Tier B low-VRAM (+751 MiB warm / +1,132 MiB peak) with automatic multi-sentence async prefetch |
 | `bertCpuDtype` | `"bf16" \| "fp32"` | `"bf16"` | Precision when BERT runs on CPU |
@@ -110,11 +113,39 @@ Supply 1–128 segments in a single stream. Language and sampling options apply 
 ### Streaming & Cancellation Semantics
 
 - `synthesizeStream(request, { signal })` defaults to `streaming: true`, immediately reserves the Session, and dispatches the request.
+- Native iGPU streams estimate playback headroom from PCM delivery times. A player can call `stream.reportBufferedMs?.(milliseconds)` with its remaining playable audio, including frames scheduled on the device but not yet played. Use a finite, nonnegative value. HTTP players can report the same measurement when the PCM response includes `x-sovitskit-playback-id`. A new stream always gets a fresh ID, even when the client reuses its request ID. Without feedback the estimate stays active.
+- With dynamic scheduling, `requestToFirstPcmMs` includes the protective hold. The timer is capped at 450 ms and may fire later under load. `metrics.profile` records `firstProducedMs` at the SDK input, `startHoldMs`, `earlyOverlap`, `serializedBlocks`, `playbackReports`, `playbackUnderruns` and, for multi-block streams, `minPlaybackBufferMs`. Negative headroom indicates a possible gap. Actual sound-card timing depends on the player.
 - Consume the async iterator or call `return()`. Breaking out of `for await` calls `return()` and cancels the active request.
 - Triggering `AbortSignal` or `session.cancel()` rejects the stream with `SynthesisCancelledError` (`error.name === 'AbortError'`), discards queued PCM, and keeps all models loaded for the next request. An already aborted signal dispatches nothing.
 - **Backpressure**: The consumer queue buffers at most 2 PCM events before pausing worker stdout; slow sinks apply natural backpressure. Always drain the iterator before awaiting `stream.completed`.
 - **WAV output**: `session.synthesize(request, outPath)` consumes the same stream into an exclusively created `.part` file, writes the WAV header on completion, publishes without overwriting existing files, and deletes `.part` on cancellation.
 - **Lifecycle & Metrics**: `session.status` is `'ready' | 'failed' | 'closed'`. `session.runtimeInfo` exposes `device`, `bertDevice`, `bertCpuDtype`, `g2pwDevice`, `onnxCpuOnly`, `accelerationRequested`, `trtModules`, `torchModules`, `packages`, and load timings. `stream.completed` resolves to `Metrics`, including `requestToFirstPcmMs`, `totalMs`, `audioSeconds`, `rtf`, `chunks`, `accelerationUsed`, `fallbackReason`, `speakerEmbeddingCalls`/`CacheHits`, and CUDA allocator telemetry (`torchPeakAllocatedBytes`, `torchAllocatedDeltaBytes`, `torchAllocatedBytes`, `torchReservedBytes`; `null` on CPU). `session.close()` terminates the worker process; restart a failed Session explicitly.
+
+### WASAPI playback
+
+On Windows, install `requirements/playback.txt` in a Python 3.11 x64 environment on the **client**. Set `SOVITSKIT_PLAYER_PYTHON` to its executable. Use `voices preview NAME --wasapi` or `synth --server http://127.0.0.1:9879 --text "你好" --wasapi` for live playback. Add `--out FILE` to keep the original PCM as a WAV. Use `--player-python EXE` to override the environment variable. Without either setting the CLI uses the local synthesis Python, or `python` for HTTP. The existing WAV player (`--play`) and file-only output need no extra dependencies.
+
+```ts
+import { WasapiPlayer } from 'sovitskit';
+
+// Reuse a started Session and one player across requests.
+const player = new WasapiPlayer({ python: process.env.SOVITSKIT_PLAYER_PYTHON! });
+try {
+  await player.open();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const stream = session.synthesizeStream({ text: '早上好。', language: 'zh' }, { signal });
+  // Call controller.abort() from the stop handler to cancel synthesis and playback.
+  const played = await player.play(stream, { signal });
+  console.log(played, await stream.completed);
+} finally {
+  await player.close();
+}
+```
+
+`open()` preloads the helper. `play()` uses the default shared WASAPI output, resamples as needed, reports remaining playable audio and waits for the device clock to pass the last frame. Only one stream may play at a time. After cancellation, wait for rejection before replaying. The next call starts a fresh helper. The model stays loaded.
+
+`startMs` measures from `play()` until the first device-clock receipt. It excludes any time spent waiting for HTTP headers before that call. `playedFrames` counts source frames at `sampleRate`, before conversion to `deviceRate`. `underruns` counts gaps followed by more source audio. A device failure rejects playback. The optional `volume` gain (0–1, default 1) only affects this player.
 
 ## Independent Loopback HTTP Service & Supervised Daemon
 
@@ -136,6 +167,7 @@ Default bind is `127.0.0.1:9879`; only loopback hosts (`127.0.0.1`, `::1`, `loca
 | `GET /health` | Returns `200` (`ready`) or `503` (starting/recovering/unavailable/closing) with `{ status, busy, requestId, model: "default", queueCapacity, busyPolicy, backend, supervisor }`. Omits filesystem paths and raw worker errors. |
 | `POST /v1/audio/speech` | Streams raw mono S16LE PCM (`content-type: audio/pcm`). Accepts `input` or `text`, or native [segments](#reference-selection-and-pauses), `model: "default"`, `voice: "default"`, `response_format: "pcm"`, `language`, `request_id`, and sampling fields (`seed`, `top_k`, `top_p`, `temperature` at top level or inside `generation`). |
 | `POST /v1/audio/cancel` | `{ "request_id": "..." }`; cancels only if the active request matches and returns `{ request_id, cancelled }`. |
+| `POST /v1/audio/playback` | Send `{ "playback_id": "<x-sovitskit-playback-id>", "buffered_ms": 840 }` during active synthesis. Accepted range is 0–60000 ms. Returns 204 on success, 409 for expired IDs and 400 for invalid values. This request never occupies or preempts the synthesis slot. `/health` shows the previous stream's accepted sample count in `backend.lastPlayback.reports`. |
 
 ### HTTP Operational Rules
 

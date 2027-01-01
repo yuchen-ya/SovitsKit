@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
-import { libraryPath, manageVoices, playWav, renderViaServer, synthesisRequest } from './voice-cli.js';
+import { libraryPath, manageVoices, playLive, playWav, renderViaServer, serverPlayback, synthesisRequest } from './voice-cli.js';
 import { validateSpeechInput } from './request.js';
 import { pythonEnvironment } from './config.js';
 import {
@@ -20,6 +20,7 @@ import {
   fingerprint,
   VoicePool,
   VoiceLibrary,
+  WasapiPlayer,
   type BusyPolicy,
   type SessionLike,
 } from './index.js';
@@ -33,6 +34,9 @@ const help = `SovitsKit (Windows x64)
   voices preview NAME [--emotion LABEL] [--text TEXT] [--out WAV] [--play]
   synth --voice NAME (--text TEXT | --request FILE) --out WAV [--play]
         [--emotion LABEL] [--pause-ms N] [--server http://127.0.0.1:9879]
+  synth --wasapi --text TEXT [--out WAV] [--player-python EXE] [--server URL]
+  voices preview NAME --wasapi [--player-python EXE] [--server URL]
+  WASAPI streams to the default Windows output. Install requirements/playback.txt in the player Python.
   serve --voices [--voice DEFAULT] [--keep NAME,NAME] [--voice-idle-ms 300000]
   Library: --library DIR or SOVITSKIT_VOICES_DIR, default %LOCALAPPDATA%/SovitsKit/voices.
   Preview plays unless --out is given. Removing a name preserves its model and recordings.
@@ -224,11 +228,11 @@ async function startControlPipe(pipe: string, token: string, onStop: () => Promi
   return server;
 }
 
-const BOOLEAN_FLAGS = new Set(['--stream', '--check-cancel', '--supervised', '--warmup', '--play', '--voices']);
+const BOOLEAN_FLAGS = new Set(['--stream', '--check-cancel', '--supervised', '--warmup', '--play', '--voices', '--wasapi']);
 const ALLOWED_FLAGS = new Set([
   '--config', '--text', '--out', '--stream', '--runs', '--seed', '--top-k', '--top-p', '--temperature',
   '--voice', '--voices', '--library', '--emotion', '--pause-ms', '--request', '--play',
-  '--server', '--keep', '--voice-idle-ms', '--prepare-config', '--ref', '--audio',
+  '--server', '--keep', '--voice-idle-ms', '--prepare-config', '--ref', '--audio', '--wasapi', '--player-python',
   '--language', '--check-cancel', '--host', '--port',
   '--supervised', '--warmup', '--busy-policy', '--queue-capacity', '--idle-timeout-ms',
   '--log-file', '--control-file', '--from-onnx', '--ref-out',
@@ -255,17 +259,21 @@ async function main() {
   for (const k of flags.keys()) if (!ALLOWED_FLAGS.has(k)) throw new Error(`Unknown option ${k}`);
   if (!command || command === 'help' || command === '--help') { console.log(help); return; }
   if (action === '--help' || action === 'help') { console.log(help); return; }
+  const wasapi = flags.has('--wasapi');
+  if (wasapi && command !== 'synth' && action !== 'preview') throw new Error('--wasapi requires synth or voices preview');
+  if (flags.has('--player-python') && !wasapi) throw new Error('--player-python requires --wasapi');
+  if (wasapi && flags.has('--play')) throw new Error('Choose --wasapi for streaming or --play for WAV playback');
   if (action && action !== 'preview') {
     console.log(JSON.stringify(await manageVoices(action,positional,flags),null,2));
     return;
   }
-  const temporaryPreview = action === 'preview' && !flags.has('--out');
+  const temporaryPreview = action === 'preview' && !flags.has('--out') && !wasapi;
   if (action === 'preview') {
     if (positional.length !== 1 || flags.has('--voice')) throw new Error('Usage: voices preview NAME [--emotion LABEL] [--out WAV]');
     command = 'synth';
     flags.set('--voice',positional[0]!);
     if (!flags.has('--text') && !flags.has('--request')) flags.set('--text','你好，很高兴见到你。');
-    if (!flags.has('--out')) {
+    if (temporaryPreview) {
       flags.set('--out',resolve(tmpdir(),'sovitskit-preview-'+randomBytes(8).toString('hex')+'.wav'));
       flags.set('--play','true');
     }
@@ -418,6 +426,35 @@ async function main() {
     return;
   }
 
+  if (wasapi) {
+    const server = flags.get('--server');
+    const config = server ? undefined : await selectedConfig();
+    const out = flags.get('--out');
+    if (out && await stat(out).catch(e => { if (e.code !== 'ENOENT') throw e; })) {
+      throw new Error('Output already exists. Choose a new --out path.');
+    }
+    flags.set('--stream','true');
+    const request = await synthesisRequest(flags);
+    const python = flags.get('--player-python') ?? process.env.SOVITSKIT_PLAYER_PYTHON ?? config?.python ?? 'python';
+    const player = new WasapiPlayer({python});
+    const controller = new AbortController();
+    const interrupt = () => controller.abort();
+    process.once('SIGINT', interrupt);
+    let session: Session | undefined;
+    try {
+      await player.open();
+      const {signal} = controller;
+      if (config) session = await Session.start(config).catch(privateRuntimeError);
+      const source = session ? session.synthesizeStream(request,{signal}) : await serverPlayback(server!,voice,request,signal);
+      const result = await playLive(player, source, signal, out);
+      console.log(JSON.stringify({voice, output:out, ...result}));
+    } finally {
+      process.off('SIGINT', interrupt);
+      controller.abort();
+      await Promise.all([player.close(),session?.close()]);
+    }
+    return;
+  }
   if (flags.has('--server')) {
     const out = flags.get('--out');
     if (!out) throw new Error('--out is required');
@@ -507,6 +544,7 @@ async function main() {
       ...(c.ovBertPrecision !== undefined ? { ovBertPrecision: c.ovBertPrecision } : {}),
       ...(c.ovThreads !== undefined ? { ovThreads: c.ovThreads } : {}),
       ...(c.gptPrefillDevice !== undefined ? { gptPrefillDevice: c.gptPrefillDevice } : {}),
+      ...(c.acceleration === 'ggml-ov-native' && { autoTune: c.autoTune ?? (c.ggmlDevice === 'cpu' ? false : 'eco') }),
       ...(c.pipelineOverlap !== undefined ? { pipelineOverlap: c.pipelineOverlap } : {}),
       checks,
     }, null, 2));

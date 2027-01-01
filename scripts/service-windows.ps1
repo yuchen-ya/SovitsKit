@@ -293,7 +293,8 @@ function Get-HealthResponse {
     $resp = Invoke-WebRequest -Uri $url -Method GET -TimeoutSec 3 -UseBasicParsing
     return @{ reachable = $true; httpStatus = [int]$resp.StatusCode; body = ($resp.Content | ConvertFrom-Json) }
   } catch {
-    $webResp = $_.Exception.Response
+    # Before the listener binds, PowerShell 7 can throw without a Response.
+    $webResp = Get-OptionalProperty $_.Exception 'Response'
     if ($webResp) {
       try {
         $reader = New-Object System.IO.StreamReader($webResp.GetResponseStream())

@@ -38,6 +38,11 @@ test('native emotion references resolve from the config and doctor checks both s
   assert.throws(() => validateConfig({ ...config, acceleration: 'none' }), /emotionReferences/);
   assert.throws(() => validateConfig({ ...config, ggmlDevice: 'cuda' }), /ggmlDevice/);
   assert.throws(() => validateConfig({ ...config, fastFirstClause: 1 }), /fastFirstClause/);
+  validateConfig({ ...config, fixedChunkFrames: 16 });
+  for (const fixedChunkFrames of [9, 79, 12.5, '16']) {
+    assert.throws(() => validateConfig({ ...config, fixedChunkFrames }), /fixedChunkFrames/);
+  }
+  assert.throws(() => validateConfig({ ...config, acceleration: 'none', fixedChunkFrames: 16 }), /fixedChunkFrames/);
 });
 
 function fixture(t, acceleration = 'ggml-ov-native') {

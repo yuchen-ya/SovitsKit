@@ -1,0 +1,4 @@
+# Optional standalone Windows output process (CPython 3.11 x64).
+numpy==1.26.4
+PyAudio==0.2.14
+soxr==1.0.0

@@ -38,9 +38,15 @@ export interface Config {
   ovBertPrecision?: 'f32' | 'bf16' | 'f16';
   ovThreads?: number;
   gptPrefillDevice?: 'igpu' | 'cpu';
+  /** Native iGPU only. Default eco. Use false for exact manual settings. */
+  autoTune?: 'eco' | 'balanced' | 'latency' | false;
+  /** Adapt overlap and initial playout during native iGPU streams. */
+  dynamicScheduling?: boolean;
   referenceNativePath?: string;
   emotionReferences?: Record<string, string>;
   fastFirstClause?: boolean;
+  /** Native streaming only. Fixed semantic frames per block across all clauses. */
+  fixedChunkFrames?: number;
   pipelineOverlap?: boolean;
   cacheSpeaker?: boolean;
   referenceFeaturesDirectory?: string;
@@ -66,6 +72,27 @@ export function validateConfig(x: unknown): asserts x is Config {
   if(x.cacheSpeaker!==undefined && typeof x.cacheSpeaker!=='boolean') throw new Error('cacheSpeaker must be boolean');
   for(const k of ['retainCudaCache','trtCudaGraph','pipelineOverlap','fastFirstClause']) if(x[k]!==undefined && typeof x[k]!=='boolean') throw new Error(`${k} must be boolean`);
   if (x.ggmlDevice !== undefined && x.ggmlDevice !== 'igpu' && x.ggmlDevice !== 'cpu') throw new Error('ggmlDevice must be igpu or cpu');
+  if (x.dynamicScheduling !== undefined) {
+    if (typeof x.dynamicScheduling !== 'boolean') throw new Error('dynamicScheduling must be boolean');
+    if (x.dynamicScheduling && (x.acceleration !== 'ggml-ov-native' || x.ggmlDevice === 'cpu')) {
+      throw new Error('dynamicScheduling requires native iGPU decoding');
+    }
+  }
+  if (x.autoTune !== undefined) {
+    if (x.acceleration !== 'ggml-ov-native') throw new Error('autoTune requires acceleration=ggml-ov-native');
+    if (x.autoTune !== false && x.autoTune !== 'eco' && x.autoTune !== 'balanced' && x.autoTune !== 'latency') {
+      throw new Error('autoTune must be eco, balanced, latency or false');
+    }
+    if (x.autoTune !== false && x.ggmlDevice === 'cpu') throw new Error('autoTune requires GGML iGPU decoding');
+  }
+  if (x.fixedChunkFrames !== undefined) {
+    if (x.acceleration !== 'ggml-ov-native') throw new Error('fixedChunkFrames requires acceleration=ggml-ov-native');
+    // The native decoder extends short tails to 10 tokens. Two overlap tokens
+    // plus the new tokens must fit the 160-frame, 2x upsampled decoder window.
+    if (!Number.isInteger(x.fixedChunkFrames) || Number(x.fixedChunkFrames) < 10 || Number(x.fixedChunkFrames) > 78) {
+      throw new Error('fixedChunkFrames must be an integer in 10..78');
+    }
+  }
   if (x.acceleration !== undefined && !ALL_ACCELERATIONS.has(String(x.acceleration))) throw new Error('Unknown acceleration mode');
   if (x.acceleration && CUDA_ACCELERATIONS.has(String(x.acceleration)) && x.device !== 'cuda') throw new Error(`${x.acceleration} requires device=cuda`);
   if((x.acceleration==='trt-gpt' || x.acceleration==='trt-gpt-sovits') && (typeof x.trtGptDirectory!=='string' || !isAbsolute(x.trtGptDirectory))) throw new Error('GPT TRT requires an absolute resolved trtGptDirectory path');
@@ -163,16 +190,31 @@ export async function loadConfig(path: string): Promise<Config> {
 export async function doctor(c: Config) {
   if (c.acceleration === 'ggml-ov-native') {
     const entries: Record<string, string> = { python: c.python };
+    async function readManifest(directory: string) {
+      const contents = await readFile(resolve(directory, 'manifest.json'), 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return '{}';
+      });
+      return JSON.parse(contents) as { formatVersion?: number; sourceMode?: string };
+    }
     if (c.ggmlGptDirectory) {
       for (const name of ['manifest.json', 'weights.ggsv', 'gpt_aux.npz']) {
         entries[`ggml-gpt/${name}`] = resolve(c.ggmlGptDirectory, name);
       }
-      if (c.gptPrefillDevice === 'cpu') {
-        entries['ggml-gpt/prefill.onnx'] = resolve(c.ggmlGptDirectory, 'prefill.onnx');
+      if (c.gptPrefillDevice === 'cpu' && (c.autoTune === false || c.ggmlDevice === 'cpu')) {
+        const manifest = await readManifest(c.ggmlGptDirectory);
+        // GGSV v2 shares the same weights between CPU prefill and native decoding.
+        if (manifest.formatVersion !== 2) {
+          entries['ggml-gpt/prefill.onnx'] = resolve(c.ggmlGptDirectory, 'prefill.onnx');
+        }
       }
     }
     if (c.ovSovitsDirectory) {
-      for (const name of ['manifest.json', 'encoder.onnx', 'flow_decoder.onnx', 'sovits_aux.npz']) {
+      const manifest = await readManifest(c.ovSovitsDirectory);
+      const models = manifest.sourceMode === 'polyphase-ir'
+        ? ['encoder.xml', 'encoder.bin', 'flow_decoder.xml', 'flow_decoder.bin']
+        : ['encoder.onnx', 'flow_decoder.onnx'];
+      for (const name of ['manifest.json', ...models, 'sovits_aux.npz']) {
         entries[`ov-sovits/${name}`] = resolve(c.ovSovitsDirectory, name);
       }
     }

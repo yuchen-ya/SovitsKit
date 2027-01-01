@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -8,6 +9,7 @@ import { validateSpeechInput, type Request } from './request.js';
 import { VoiceLibrary } from './voices.js';
 import { exportVoiceReference } from './voice-export.js';
 import { wavHeader } from './wav.js';
+import type { PlaybackSource, WasapiPlayer } from './wasapi.js';
 
 type Flags = Map<string, string>;
 
@@ -93,7 +95,7 @@ export async function synthesisRequest(flags: Flags): Promise<Request> {
   return request;
 }
 
-export async function renderViaServer(address:string, voice:string|undefined, request:Request, out:string) {
+async function requestSpeech(address:string, voice:string|undefined, request:Request, signal?:AbortSignal) {
   const url = new URL(address);
   if (url.protocol !== 'http:' || !['localhost','127.0.0.1','[::1]'].includes(url.hostname) ||
       url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
@@ -101,17 +103,87 @@ export async function renderViaServer(address:string, voice:string|undefined, re
   }
   const { streaming, topK, topP, ...fields } = request;
   const response = await fetch(new URL('/v1/audio/speech',url),{
-    method:'POST', redirect:'error', headers:{'content-type':'application/json'},
+    method:'POST', redirect:'error', signal, headers:{'content-type':'application/json'},
     body:JSON.stringify({...fields,voice,top_k:topK,top_p:topP}),
   });
   if (!response.ok) throw new Error('Synthesis failed (HTTP '+response.status+'). Check the voice, emotion and service status.');
   if (response.headers.get('content-type') !== 'audio/pcm' || response.headers.get('x-tts-channels') !== '1' ||
       response.headers.get('x-tts-sample-format') !== 's16le') throw new Error('Expected mono S16LE PCM from SovitsKit');
   const rate=Number(response.headers.get('x-tts-sample-rate'));
+  if (!Number.isInteger(rate) || rate < 8000 || rate > 192000 || !response.body) throw new Error('Invalid PCM response');
+  return {url, response, rate};
+}
+
+export async function renderViaServer(address:string, voice:string|undefined, request:Request, out:string) {
+  const {response, rate} = await requestSpeech(address,voice,request);
   const pcm=Buffer.from(await response.arrayBuffer());
   await mkdir(dirname(resolve(out)),{recursive:true});
   await writeFile(out,Buffer.concat([wavHeader(pcm.length,rate),pcm]),{flag:'wx'});
   return {voice,output:resolve(out),sampleRate:rate,audioSeconds:pcm.length/(2*rate)};
+}
+
+export async function serverPlayback(address:string, voice:string|undefined, request:Request, signal:AbortSignal): Promise<PlaybackSource> {
+  const {url, response, rate} = await requestSpeech(address, voice, request, signal);
+  const token = response.headers.get('x-sovitskit-playback-id');
+  const reader = response.body!.getReader();
+  let ended = false;
+  return {
+    async *[Symbol.asyncIterator]() {
+      let tail = Buffer.alloc(0);
+      try {
+        for (;;) {
+          const item = await reader.read();
+          if (item.done) break;
+          // HTTP packet boundaries can split a signed 16-bit sample.
+          const pcm = Buffer.concat([tail, item.value]);
+          const end = pcm.length - pcm.length % 2;
+          tail = pcm.subarray(end);
+          if (end) yield {sampleRate:rate, pcm:pcm.subarray(0,end)};
+        }
+        if (tail.length) throw new Error('Truncated PCM sample');
+      } finally {
+        ended = true;
+        reader.releaseLock();
+      }
+    },
+    async reportBufferedMs(ms) {
+      if (!token || ended) return;
+      const ack = await fetch(new URL('/v1/audio/playback',url), {
+        method:'POST', redirect:'error', signal:AbortSignal.any([signal,AbortSignal.timeout(2000)]),
+        headers:{'content-type':'application/json'},
+        body:JSON.stringify({playback_id:token, buffered_ms:ms}),
+      });
+      // The server can finish generating while the device still drains.
+      if (!ack.ok && ack.status !== 409) throw new Error('Playback feedback failed (HTTP '+ack.status+')');
+    },
+  };
+}
+
+/** Optionally save the original PCM while playing, without buffering a whole WAV in memory. */
+export async function playLive(player: WasapiPlayer, source: PlaybackSource, signal:AbortSignal, out?:string) {
+  if (!out) return player.play(source, {signal});
+  const dest = resolve(out), partial = dest+'.part';
+  await mkdir(dirname(dest), {recursive:true});
+  const file = await open(partial,'wx');
+  try {
+    await file.writeFile(Buffer.alloc(44));
+    const result = await player.play({
+      reportBufferedMs: ms => source.reportBufferedMs?.(ms),
+      async *[Symbol.asyncIterator]() {
+        for await (const chunk of source) {
+          await file.writeFile(chunk.pcm);
+          yield chunk;
+        }
+      },
+    }, {signal});
+    await file.write(wavHeader(result.playedFrames*2,result.sampleRate),0,44,0);
+    await file.close();
+    await copyFile(partial,dest,constants.COPYFILE_EXCL);
+    return result;
+  } finally {
+    await file.close();
+    await unlink(partial);
+  }
 }
 
 export async function playWav(path:string) {

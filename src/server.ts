@@ -19,6 +19,7 @@ export interface LocalServerOptions {
 
 interface ActiveExecution {
   id: string;
+  playbackId: string | undefined;
   stream: SynthesisStream;
   done: Promise<void>;
   resolveDone: () => void;
@@ -221,6 +222,7 @@ export async function createLocalServer(session: Session | SupervisedSession | S
       const path = request.url?.split('?')[0];
       if (request.method === 'GET' && path === '/health') {
         const info = session.runtimeInfo ?? {};
+        const tuning = info.autoTune as Record<string, unknown> | undefined;
         const supHealth: SupervisorHealthInfo | null = hasHealthInfo(session) ? session.healthInfo() : null;
         const status = closing ? 'closing' : (supHealth ? supHealth.status : session.status);
         const uptimeSeconds = supHealth ? supHealth.uptimeSeconds : Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
@@ -255,6 +257,19 @@ export async function createLocalServer(session: Session | SupervisedSession | S
             ovBertPrecision: safeString(info.ovBertPrecision),
             ovThreads: safeNumber(info.ovThreads),
             gptPrefillDevice: safeString(info.gptPrefillDevice),
+            fixedChunkFrames: safeNumber(info.fixedChunkFrames),
+            dynamicScheduling: info.dynamicScheduling === true,
+            ...(last?.profile?.playbackReports !== undefined && { lastPlayback: {
+              reports: last.profile.playbackReports,
+              startHoldMs: safeNumber(last.profile.startHoldMs),
+              serializedBlocks: safeNumber(last.profile.serializedBlocks),
+              earlyOverlap: safeNumber(last.profile.earlyOverlap),
+            } }),
+            ...(tuning && { autoTune: {
+              mode: safeString(tuning.mode),
+              status: safeString(tuning.status),
+              elapsedMs: safeNumber(tuning.elapsedMs),
+            } }),
             pipelineOverlap: typeof info.pipelineOverlap === 'boolean' ? info.pipelineOverlap : null,
             zeroTorch: typeof info.zeroTorch === 'boolean' ? info.zeroTorch : false,
             rssMiB: safeNumber(last?.rssMiB ?? info.rssMiB),
@@ -262,6 +277,23 @@ export async function createLocalServer(session: Session | SupervisedSession | S
             lastFallbackReason: last?.fallbackReason ? 'Backend fallback' : null,
           },
         });
+        return;
+      }
+
+      if (request.method === 'POST' && path === '/v1/audio/playback') {
+        const { playback_id, buffered_ms } = await body(request);
+        if (typeof playback_id !== 'string' || typeof buffered_ms !== 'number' ||
+            !Number.isFinite(buffered_ms) || buffered_ms < 0 || buffered_ms > 60000) {
+          throw new Error('Invalid playback feedback');
+        }
+        // A client may reuse a request_id after preemption. Only the current PCM
+        // response has the token for this execution. Feedback never enters the queue.
+        if (active?.playbackId !== playback_id) {
+          response.writeHead(409).end();
+          return;
+        }
+        active.stream.reportBufferedMs!(buffered_ms);
+        response.writeHead(204).end();
         return;
       }
 
@@ -375,7 +407,8 @@ export async function createLocalServer(session: Session | SupervisedSession | S
         return;
       }
 
-      const execution: ActiveExecution = { id, stream, done, resolveDone };
+      const playbackId = stream.reportBufferedMs ? randomUUID() : undefined;
+      const execution: ActiveExecution = { id, playbackId, stream, done, resolveDone };
       active = execution;
       let timedOut = false;
       let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -400,6 +433,7 @@ export async function createLocalServer(session: Session | SupervisedSession | S
               'content-type': 'audio/pcm',
               'cache-control': 'no-store',
               'x-request-id': id,
+              ...(playbackId && { 'x-sovitskit-playback-id': playbackId }),
               'x-tts-request-id': String(chunk.requestId),
               'x-tts-sample-rate': String(chunk.sampleRate),
               'x-tts-sample-format': chunk.format,

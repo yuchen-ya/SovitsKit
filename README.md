@@ -77,6 +77,19 @@ $sk = '.\node_modules\.bin\sovitskit.cmd'
 
 `voices preview` 默认通过 Windows 播放。加 `--out 文件.wav` 只保存，加 `--play` 可以同时播放。已有 WAV 不会被覆盖。
 
+从 0.5.0 起，Windows 用户可以用 `--wasapi` 边合成边播放。播放器按默认输出设备的采样率重采样，并把实际剩余的音频时长反馈给调度器。可另装一个 Python 3.11 x64 环境，已有推理环境无需更改。
+
+```powershell
+py -3.11 -m venv .venv-audio
+$env:SOVITSKIT_PLAYER_PYTHON = (Resolve-Path .\.venv-audio\Scripts\python.exe).Path
+& $env:SOVITSKIT_PLAYER_PYTHON -m pip install -r .\node_modules\sovitskit\requirements\playback.txt
+& $sk voices preview 小雨 --wasapi --text "现在就可以听到第一句了。"
+# 已启动本机服务时，可复用服务中的模型并同时保存原始采样率的 WAV
+& $sk synth --server http://127.0.0.1:9879 --wasapi --text "你好，欢迎回来。" --out .\welcome.wav
+```
+
+播放依赖只装在客户端。`--player-python EXE` 可以为单次命令指定播放器环境。SDK 接入和打断示例见 [WasapiPlayer](docs/interfaces.md#wasapi-playback)。
+
 使用 `ggml-ov-native` 时可以按标签切换情绪和设置段末静音。下面两种方法任选其一。导入角色时附上 `--prepare-config` 就能记住原始模型的准备配置，后续添加录音时可以省略它。
 
 ```powershell
@@ -127,6 +140,7 @@ try {
 | [原始脱敏实测数据](docs/benchmark-evidence-0.3.0.json) | 可直接复算的原始样本数组、NVML/RSS 里程碑与 PCM SHA-256 哈希 |
 | [持久化参考特征缓存](docs/reference-features.md) | 跨进程固定参考音频特征缓存 (`referenceFeaturesDirectory`) |
 | [本地便携工具](docs/portable-runtime.md) | 可选本地运行时导入、校验与便携启动脚本 |
+| [0.5.0 发布说明](docs/releases/0.5.0.md) | 核显自动调优、流式调度、WASAPI 播放和可选模型压缩 |
 | [0.4.0 发布说明](docs/releases/0.4.0.md) | CLI 音色库、常驻角色、按段选择情绪参考与停顿 |
 | [0.3.1 发布说明](docs/releases/0.3.1.md) | 0.3.1 npm 消费端服务与核显源码打包修复（历史：[0.3.0](docs/releases/0.3.0.md) / [0.2.0](docs/releases/0.2.0.md) / [0.1.0](docs/releases/0.1.0.md)） |
 | [第三方许可声明](THIRD_PARTY_NOTICES.md) | MIT / Apache-2.0 归属、`ggml` / OpenVINO / 上游补丁修改说明与许可边界 |

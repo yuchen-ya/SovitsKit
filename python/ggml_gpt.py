@@ -17,6 +17,7 @@ except ImportError:
 GRAPH_VERSION = "ggml-gpt-v1"
 GGSV_MAGIC = b"GGSV0001"
 GGSV_VERSION = 1
+GGSV_Q8_0_VERSION = 2
 DEFAULT_MAX_LEN = 512
 WEIGHTS_FILENAME = "weights.ggsv"
 AUX_FILENAME = "gpt_aux.npz"
@@ -295,8 +296,12 @@ class GgmlEngine:
         self._handle = None
         self._lib = None
 
-        if device_pref == "igpu" and not os.environ.get("VK_LOADER_LAYERS_DISABLE"):
-            os.environ["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
+        self.adapter = None
+        if device_pref == "igpu":
+            from vulkan_igpu import restrict_to_igpu
+            os.environ.setdefault("VK_LOADER_LAYERS_DISABLE", "~implicit~")
+            # Apply the same device restriction to conversion checks and live synthesis.
+            self.adapter = restrict_to_igpu()
 
         if engine_dll is None or ggml_bin_dir is None:
             res_dll, res_bin = resolve_ggml_paths()
@@ -643,11 +648,11 @@ class GgmlEngine:
             pass
 
 
-def pack_ggsv_header(n_layer, hidden_dim, n_head, ffn_dim, max_len=DEFAULT_MAX_LEN, norm_eps=1e-5, flags=0):
+def pack_ggsv_header(n_layer, hidden_dim, n_head, ffn_dim, max_len=DEFAULT_MAX_LEN, norm_eps=1e-5, flags=0, *, version=GGSV_VERSION):
     return struct.pack(
         "<8sIIIIIIfI6I",
         GGSV_MAGIC,
-        GGSV_VERSION,
+        version,
         int(n_layer),
         int(hidden_dim),
         int(n_head),
@@ -657,6 +662,24 @@ def pack_ggsv_header(n_layer, hidden_dim, n_head, ffn_dim, max_len=DEFAULT_MAX_L
         int(flags),
         0, 0, 0, 0, 0, 0,
     )
+
+
+def ggsv_f16_layout(hidden_dim, ffn_dim):
+    """Tensor name, item size and element count in each GGSV v1 layer."""
+    return [
+        ("qkv_w", 2, 3 * hidden_dim * hidden_dim),
+        ("qkv_b", 4, 3 * hidden_dim),
+        ("out_w", 2, hidden_dim * hidden_dim),
+        ("out_b", 4, hidden_dim),
+        ("norm1_w", 4, hidden_dim),
+        ("norm1_b", 4, hidden_dim),
+        ("w1", 2, ffn_dim * hidden_dim),
+        ("b1", 4, ffn_dim),
+        ("w2", 2, hidden_dim * ffn_dim),
+        ("b2", 4, hidden_dim),
+        ("norm2_w", 4, hidden_dim),
+        ("norm2_b", 4, hidden_dim),
+    ]
 
 
 def write_ggsv_from_layer_arrays(out_path, layers, dims):
@@ -681,20 +704,7 @@ def write_ggsv_from_layer_arrays(out_path, layers, dims):
         raise ValueError(f"hidden_dim ({hidden_dim}) must be divisible by n_head ({n_head})")
 
     header = pack_ggsv_header(n_layer, hidden_dim, n_head, ffn_dim, max_len, norm_eps)
-    ordered_specs = [
-        ("qkv_w", 2, 3 * hidden_dim * hidden_dim),
-        ("qkv_b", 4, 3 * hidden_dim),
-        ("out_w", 2, hidden_dim * hidden_dim),
-        ("out_b", 4, hidden_dim),
-        ("norm1_w", 4, hidden_dim),
-        ("norm1_b", 4, hidden_dim),
-        ("w1", 2, ffn_dim * hidden_dim),
-        ("b1", 4, ffn_dim),
-        ("w2", 2, hidden_dim * ffn_dim),
-        ("b2", 4, hidden_dim),
-        ("norm2_w", 4, hidden_dim),
-        ("norm2_b", 4, hidden_dim),
-    ]
+    ordered_specs = ggsv_f16_layout(hidden_dim, ffn_dim)
 
     with open(out_path, "wb") as f:
         f.write(header)
